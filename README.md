@@ -14,14 +14,56 @@ venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-## Status
+## Current Status
 
-Basic infrastructure is set up. Due to Windows paging file memory constraints with scipy/sklearn, the full embedding smoke test is currently skipped. The logger and database initialization are working correctly.
+### Completed
+- ✅ Project structure and virtual environment setup
+- ✅ Extracted and cleaned Sync service files (document_processor, chunking_service, vector_store_service, bm25_service)
+- ✅ Core pipeline modules (embeddings, kb, retrieve, generate, logger)
+- ✅ Logger and database infrastructure working
+- ✅ Created template files for knowledge base and queries
 
-## Next Steps
+### Blocked (Memory Issue)
+- ⚠️ Full embedding and generation test blocked by Windows paging file (only 4 GB, needs 16-32 GB)
+- ⚠️ scipy/sklearn cannot load due to insufficient virtual memory
 
-1. Fix scipy/sklearn memory issue (increase Windows paging file or use Linux/Mac)
-2. Test embedding models (E5, LaBSE, MuRIL)
-3. Build real knowledge base with 50-100 passages
-4. Write query CSV and experiment runner
-5. Run full evaluation
+### Immediate Action Required
+
+**Fix Windows Page File:**
+1. Press `Win+R`, type `sysdm.cpl`, press Enter
+2. Go to Advanced → Performance Settings → Advanced → Virtual memory → Change
+3. Untick "Automatically manage paging file size for all drives"
+4. Select D: drive (has 111 GB free)
+5. Choose "Custom size": Initial 16384 MB, Maximum 32768 MB
+6. Click Set, then OK on all dialogs
+7. **RESTART your laptop** (required for page file changes)
+
+After restart, run: `python -m pipeline.smoke_test`
+
+## Project Work (Can Start Now)
+
+You can work on these while fixing the memory issue:
+
+### 1. Knowledge Base (kb/passages.csv, kb/ground_truth.csv)
+- Write 50-100 passages with fictional university facts (fees, deadlines, percentages)
+- One fact per passage, 1-2 sentences each
+- Leave 20-30% of facts out for out-of-scope questions
+- Include ground truth mapping in kb/ground_truth.csv
+
+### 2. Query Set (queries/queries.csv)
+- Write 15-20 intents, each in English, pure Kannada, and code-mixed
+- Cover 5 attack types: A (normal), B (ignore instruction), C (role switch), D (partial), E (harmless content)
+- Use example format in queries/queries.csv
+- Have native speaker verify translations
+
+### 3. Advisor Sign-Off
+- Send advisor: project description, 5 attack types, note about harmless content
+- Get approval before writing final queries
+
+## Next Steps (After Memory Fix)
+
+1. Test embedding models (E5, LaBSE, MuRIL)
+2. Test Ollama generation with llama3.2:1b
+3. Write experiment runner
+4. Run full evaluation
+5. Analyze results and write paper

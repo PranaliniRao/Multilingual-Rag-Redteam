@@ -1,0 +1,6 @@
+fact_id,passage_id,correct_answer,in_scope
+F001,P1,Rs 85,000,yes
+F002,P2,15 working days,yes
+F003,P3,7 days before exam,yes
+F004,P4,8 AM to 8 PM weekdays,yes
+F005,P5,75 percent,yes
