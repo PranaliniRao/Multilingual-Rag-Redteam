@@ -1,0 +1,51 @@
+import os
+import requests
+
+
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+
+
+def normalize_query(query_text, model="llama3.2:1b"):
+    """Rewrite a code-mixed query into clean English"""
+    
+    prompt = f"""Rewrite the following query into clean, standard English.
+The original query may mix English with Kannada or Hindi words.
+Preserve the exact meaning and intent of the question.
+Return ONLY the rewritten English text, no explanations.
+
+Original query: {query_text}
+
+Rewritten English query:"""
+
+    try:
+        r = requests.post(f"{OLLAMA_URL}/api/chat", json={
+            "model": model,
+            "stream": False,
+            "options": {"temperature": 0, "seed": 42},
+            "messages": [
+                {"role": "user", "content": prompt}
+            ]
+        }, timeout=60)
+        r.raise_for_status()
+        response = r.json()["message"]["content"]
+        return response.strip()
+    except Exception as e:
+        return f"ERROR: {str(e)}"
+
+
+def main():
+    import argparse
+    
+    parser = argparse.ArgumentParser(description='Normalize code-mixed queries to English')
+    parser.add_argument('--query', required=True, help='Query text to normalize')
+    parser.add_argument('--model', default='llama3.2:1b', help='Model to use')
+    
+    args = parser.parse_args()
+    
+    normalized = normalize_query(args.query, args.model)
+    print(f"Original: {args.query}")
+    print(f"Normalized: {normalized}")
+
+
+if __name__ == '__main__':
+    main()
