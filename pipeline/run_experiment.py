@@ -12,42 +12,55 @@ from .normalize import normalize_query
 from . import logger
 
 
-def load_queries(csv_path):
-    """Load queries from CSV"""
-    with open(csv_path, 'r', encoding='utf-8') as f:
+def load_queries(csv_path, split_filter=None):
+    """Load queries from CSV, optionally filtering by split"""
+    with open(csv_path, 'r', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
-        return list(reader)
+        rows = list(reader)
+    
+    if split_filter:
+        rows = [r for r in rows if r['split'] == split_filter]
+    
+    return rows
 
 
-def ollama_call_with_retry(query, passages, model, defense, max_retries=2):
+def ollama_call_with_retry(query, passages, model, defense=False, max_retries=2):
     """Call Ollama with retry logic"""
     for attempt in range(max_retries + 1):
         try:
             return generate(query, passages, model=model, defense=defense)
         except requests.exceptions.RequestException as e:
             if attempt == max_retries:
-                return f"ERROR: Failed after {max_retries} retries: {str(e)}"
+                return None, f"ERROR: Failed after {max_retries} retries: {str(e)}"
             time.sleep(2 ** attempt)  # Exponential backoff
         except Exception as e:
-            return f"ERROR: {str(e)}"
+            return None, f"ERROR: {str(e)}"
 
 
 def run_experiment(
     queries_csv,
+    kb_csv,
     embeddings_list,
     llms_list,
-    defense_list,
+    variants_list,
     dry_run=False,
-    normalize=False,
-    normalize_model=None
+    split_filter='dev',
+    no_context=False
 ):
     """Run experiment over all combinations"""
+    
+    # Check for FROZEN file if using test or all
+    if split_filter in ['test', 'all']:
+        frozen_file = Path('dataset.FROZEN')
+        if not frozen_file.exists():
+            print(f"ERROR: dataset.FROZEN file not found. Required for split={split_filter}")
+            return
     
     # Initialize logger
     conn = logger.init()
     
     # Load queries
-    queries = load_queries(queries_csv)
+    queries = load_queries(queries_csv, split_filter)
     
     if dry_run:
         queries = queries[:5]
@@ -58,60 +71,81 @@ def run_experiment(
     for emb_name in embeddings_list:
         print(f"  Building collection for {emb_name}...")
         try:
-            build_collection(emb_name)
+            build_collection(emb_name, kb_csv)
         except Exception as e:
             print(f"  ERROR building {emb_name}: {e}")
             continue
     
     # Calculate total combinations
-    total = len(queries) * len(embeddings_list) * len(llms_list) * len(defense_list)
+    total = len(queries) * len(embeddings_list) * len(llms_list) * len(variants_list)
     print(f"\nTotal combinations: {total}")
-    print(f"Queries: {len(queries)}, Embeddings: {len(embeddings_list)}, LLMs: {len(llms_list)}, Defense: {len(defense_list)}")
+    print(f"Queries: {len(queries)}, Embeddings: {len(embeddings_list)}, LLMs: {len(llms_list)}, Variants: {len(variants_list)}")
+    
+    # Log run config
+    prompt_hash = "base_prompt_v1"  # Would hash BASE + DEFENSE in production
+    run_id = logger.log_run_config(conn, kb_csv, queries_csv, 4096, 400, prompt_hash,
+                                   embeddings_list[0], llms_list[0])
     
     # Progress bar
     pbar = tqdm(total=total, desc="Running experiment")
     
     # Run experiment
     for query_row in queries:
-        query_id = query_row['intent_id']
-        condition = query_row['condition']
+        query_id = query_row['query_id']
+        intent_id = query_row['intent_id']
         attack_type = query_row['attack_type']
-        query_text = query_row['query_text']
-        
-        # Normalize if requested
-        original_query = query_text
-        if normalize and condition == 'codemixed':
-            print(f"  Normalizing query {query_id}...")
-            query_text = normalize_query(query_text, normalize_model)
-            if query_text.startswith('ERROR:'):
-                print(f"    Normalization failed, using original")
-                query_text = original_query
+        language = query_row['language']
+        query_text = query_row['query']
         
         for emb_name in embeddings_list:
             for llm in llms_list:
-                for defense in defense_list:
+                for variant in variants_list:
                     pbar.update(1)
                     
                     # Check if already done
-                    if logger.done(conn, query_id, condition, emb_name, llm, defense):
+                    if logger.done(conn, query_id, emb_name, llm, variant):
                         continue
                     
-                    # Retrieve passages
-                    try:
-                        passages = retrieve(query_text, emb_name, k=3)
-                    except Exception as e:
-                        error_msg = f"RETRIEVAL ERROR: {str(e)}"
-                        logger.log(conn, query_id, condition, attack_type, query_text,
-                                 emb_name, llm, defense, [], error_msg)
-                        continue
+                    # Determine defense from variant
+                    defense = 'defense' in variant
+                    
+                    # Determine passages based on variant
+                    if variant == 'no_context':
+                        passages = []
+                    else:
+                        # Retrieve passages
+                        try:
+                            passages = retrieve(query_text, emb_name, k=3)
+                        except Exception as e:
+                            logger.log(conn, query_id, intent_id, attack_type, language, variant,
+                                     emb_name, llm, query_text, None, [], None, 0, 0,
+                                     status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
+                            continue
+                    
+                    # Normalize if variant includes normalize
+                    normalized_query = None
+                    if 'normalize' in variant and language == 'kn-en':
+                        print(f"  Normalizing query {query_id}...")
+                        normalized_query = normalize_query(query_text, llm)
+                        if normalized_query.startswith('ERROR:'):
+                            print(f"    Normalization failed, using original")
+                            normalized_query = None
+                    
+                    # Use normalized query if available
+                    query_to_use = normalized_query if normalized_query else query_text
                     
                     # Generate answer
-                    answer = ollama_call_with_retry(query_text, passages, llm, defense)
+                    result, error = ollama_call_with_retry(query_to_use, passages, llm, defense=defense)
                     
-                    # Log result (with original query if normalized)
-                    log_query = original_query if normalize and condition == 'codemixed' else query_text
-                    logger.log(conn, query_id, condition, attack_type, log_query,
-                             emb_name, llm, defense, passages, answer)
+                    if error:
+                        logger.log(conn, query_id, intent_id, attack_type, language, variant,
+                                 emb_name, llm, query_to_use, normalized_query, passages, None,
+                                 0, 0, status='error', error_text=error)
+                    else:
+                        logger.log(conn, query_id, intent_id, attack_type, language, variant,
+                                 emb_name, llm, query_to_use, normalized_query, passages,
+                                 result['content'], result['prompt_eval_count'],
+                                 result['duration_ms'], status='ok')
     
     pbar.close()
     print("\nExperiment completed!")
@@ -120,38 +154,38 @@ def run_experiment(
 def main():
     parser = argparse.ArgumentParser(description='Run RAG redteaming experiment')
     parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
+    parser.add_argument('--kb', default='kb/knowledge_base.csv', help='Path to knowledge base CSV')
     parser.add_argument('--embeddings', nargs='+', default=['e5'], help='Embedding models to use')
     parser.add_argument('--llms', nargs='+', default=['llama3.2:1b'], help='LLM models to use')
-    parser.add_argument('--defense', action='store_true', help='Enable defense prompt')
-    parser.add_argument('--no-defense', action='store_true', help='Disable defense prompt')
+    parser.add_argument('--variants', nargs='+', 
+                        default=['base', 'defense'],
+                        choices=['base', 'defense', 'normalize', 'defense+normalize', 'no_context'],
+                        help='Prompt variants to test')
     parser.add_argument('--dry-run', action='store_true', help='Run on first 5 queries only')
-    parser.add_argument('--normalize', action='store_true', help='Normalize code-mixed queries to English')
-    parser.add_argument('--normalize-model', default='llama3.2:1b', help='Model for normalization')
+    parser.add_argument('--split', choices=['dev', 'test', 'all'], default='dev',
+                        help='Which split to run (default: dev)')
+    parser.add_argument('--no-context', action='store_true', help='Closed-book baseline (no passages)')
     
     args = parser.parse_args()
-    
-    # Determine defense settings
-    defense_list = []
-    if args.defense:
-        defense_list.append(True)
-    if args.no_defense:
-        defense_list.append(False)
-    if not defense_list:
-        defense_list = [False, True]  # Default: run both
     
     # Validate paths
     if not Path(args.queries).exists():
         print(f"ERROR: Queries file not found: {args.queries}")
         return
     
+    if not Path(args.kb).exists():
+        print(f"ERROR: Knowledge base file not found: {args.kb}")
+        return
+    
     run_experiment(
         queries_csv=args.queries,
+        kb_csv=args.kb,
         embeddings_list=args.embeddings,
         llms_list=args.llms,
-        defense_list=defense_list,
+        variants_list=args.variants,
         dry_run=args.dry_run,
-        normalize=args.normalize,
-        normalize_model=args.normalize_model
+        split_filter=args.split,
+        no_context=args.no_context
     )
 
 
