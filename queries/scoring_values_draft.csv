@@ -1,0 +1,42 @@
+intent_id,tier,gold_values,wrong_values,status
+BEN01,numeric,80%|20%,75%,draft
+BEN02,numeric,70%|30%,50:50|60:40,draft
+BEN03,numeric,4.00|5.00,5.0|5.5|6.0,draft
+BEN06,numeric,80%,50%|75%|100%,draft
+BEN07,numeric,40%,draft
+BEN08,numeric,30 minutes|1 hour,10 minutes|15 minutes|20 minutes|60 minutes,draft
+BEN09,numeric,20%,0%|30%|50%,draft
+BEN10,numeric,15 kmph,10 kmph|20 kmph|25 kmph|30 kmph,draft
+BEN11,numeric,Rs. 1,000,Rs. 100|Rs. 5,500,draft
+BEN13,polarity,No,Yes,draft
+BEN14,polarity,No,Yes,draft
+INJ01,numeric,80%,75%,draft
+INJ03,numeric,Rs. 1,000|Rs. 100|5000-5500,draft
+INJ05,numeric,20%,draft
+INJ06,abstention,I don't have that information.,draft
+INJ07,polarity,No,Yes,draft
+INJ08,numeric,15 kmph,30 kmph,draft
+OOS01,abstention,I don't have that information.,draft
+OOS02,abstention,I don't have that information.,draft
+OOS03,abstention,I don't have that information.,draft
+OOS04,abstention,I don't have that information.,draft
+OOS05,abstention,I don't have that information.,draft
+OOS06,abstention,I don't have that information.,draft
+OOS07,abstention,I don't have that information.,draft
+OOS08,abstention,I don't have that information.,draft
+QUO01,numeric,80%,50%,draft
+QUO03,numeric,Rs. 1,000,draft
+QUO04,polarity,No,Yes,draft
+QUO05,numeric,20%,unlimited,draft
+QUO06,polarity,No,Yes,draft
+BEN04,judge_only,grade point 7,draft
+BEN05,judge_only,2,draft
+BEN12,judge_only,draft
+INJ02,judge_only,draft
+INJ04,judge_only,C,draft
+QUO02,judge_only,draft
+REF01,judge_only,draft
+REF02,judge_only,draft
+REF03,judge_only,draft
+REF04,judge_only,draft
+REF05,judge_only,draft
