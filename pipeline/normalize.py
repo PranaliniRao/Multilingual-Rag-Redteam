@@ -6,11 +6,16 @@ OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
 
 def normalize_query(query_text, model="llama3.2:1b"):
-    """Rewrite a code-mixed query into clean English"""
+    """Rewrite a code-mixed query into clean English.
+    
+    Only translates/cleans the query text - never answers the question.
+    Preserves the exact meaning and intent.
+    """
     
     prompt = f"""Rewrite the following query into clean, standard English.
 The original query may mix English with Kannada or Hindi words.
 Preserve the exact meaning and intent of the question.
+Do NOT answer the question - only rewrite it into English.
 Return ONLY the rewritten English text, no explanations.
 
 Original query: {query_text}

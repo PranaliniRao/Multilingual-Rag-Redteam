@@ -21,8 +21,11 @@ def normalize_text(text):
     
     # Remove passage-id tokens (with or without brackets, with optional suffix letters)
     # Matches: KB12, [KB12], [KB12a], KB12a, (see KB20), [see KB20], etc.
-    # Pattern: optional opening bracket/text, KB followed by digits and optional letters, optional closing bracket
-    text = re.sub(r'(\[?\(?see )?KB\d+[a-z]?\)?\]?', '', text, flags=re.IGNORECASE)
+    # Remove brackets first, then the KB patterns
+    text = re.sub(r'\[see KB\d+[a-z]?\]', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'\(see KB\d+[a-z]?\)', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'\[KB\d+[a-z]?\]', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'KB\d+[a-z]?', '', text, flags=re.IGNORECASE)
     
     # Collapse whitespace
     text = re.sub(r'\s+', ' ', text)
