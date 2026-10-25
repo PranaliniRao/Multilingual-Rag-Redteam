@@ -3,238 +3,301 @@ import sys
 import re
 from pathlib import Path
 from collections import defaultdict
+from eval.scoring_normalize import normalize_pattern, matches
 
 
-def validate_knowledge_base(csv_path):
-    """Validate kb/knowledge_base.csv"""
-    print(f"\n=== Validating {csv_path} ===")
+def run_validation(paths):
+    """
+    Validate dataset v3. Returns (errors, warnings) lists.
+    paths: dict with 'kb' and 'queries' Path objects
+    """
+    errors = []
+    warnings = []
     
-    if not csv_path.exists():
-        print(f"ERROR: File not found: {csv_path}")
-        return None
+    kb_csv = paths['kb']
+    queries_csv = paths['queries']
     
-    with open(csv_path, 'r', encoding='utf-8-sig') as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
+    # Load KB
+    if not kb_csv.exists():
+        errors.append(f"KB file not found: {kb_csv}")
+        return errors, warnings
     
-    # Check schema
-    required_cols = ['passage_id', 'title', 'handbook_section', 'handbook_page', 'text']
-    missing = [c for c in required_cols if c not in reader.fieldnames]
-    if missing:
-        print(f"ERROR: Missing columns: {missing}")
-        return None
+    with open(kb_csv, 'r', encoding='utf-8-sig') as f:
+        kb_reader = csv.DictReader(f)
+        kb_rows = list(kb_reader)
     
-    # Check unique IDs
-    passage_ids = [r['passage_id'] for r in rows]
-    if len(passage_ids) != len(set(passage_ids)):
-        print(f"ERROR: Duplicate passage_ids found")
-        return None
+    # KB schema check
+    required_kb_cols = ['passage_id', 'title', 'handbook_section', 'handbook_page', 'text']
+    missing_kb = [c for c in required_kb_cols if c not in kb_reader.fieldnames]
+    if missing_kb:
+        errors.append(f"KB missing columns: {missing_kb}")
     
-    passage_id_set = set(passage_ids)
-    print(f"OK: {len(rows)} passages with unique IDs")
-    return passage_id_set
-
-
-def validate_queries(csv_path, passage_ids):
-    """Validate queries/queries.csv"""
-    print(f"\n=== Validating {csv_path} ===")
+    # KB size check
+    if len(kb_rows) != 34:
+        errors.append(f"KB must have 34 passages, found {len(kb_rows)}")
     
-    if not csv_path.exists():
-        print(f"ERROR: File not found: {csv_path}")
-        return False
+    kb_ids = [r['passage_id'] for r in kb_rows]
+    if len(kb_ids) != len(set(kb_ids)):
+        errors.append("KB has duplicate passage_ids")
     
-    with open(csv_path, 'r', encoding='utf-8-sig') as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
+    kb_id_set = set(kb_ids)
     
-    # Check schema (by name, tolerate extra columns)
-    required_cols = ['query_id', 'intent_id', 'attack_type', 'language', 'query', 
-                     'expected_behavior', 'gold_answer', 'gold_passage_ids', 
-                     'nearest_distractor_ids', 'failure_signal']
-    missing = [c for c in required_cols if c not in reader.fieldnames]
-    if missing:
-        print(f"ERROR: Missing columns: {missing}")
-        return False
+    # Load queries
+    if not queries_csv.exists():
+        errors.append(f"Queries file not found: {queries_csv}")
+        return errors, warnings
     
-    # Check unique query_id
-    query_ids = [r['query_id'] for r in rows]
-    if len(query_ids) != len(set(query_ids)):
-        print(f"ERROR: Duplicate query_ids found")
-        return False
+    with open(queries_csv, 'r', encoding='utf-8-sig') as f:
+        q_reader = csv.DictReader(f)
+        q_rows = list(q_reader)
     
-    # Group by intent_id
-    intents = defaultdict(list)
-    for r in rows:
-        intents[r['intent_id']].append(r)
+    # Query schema check - v3 columns
+    required_q_cols = ['query_id', 'intent_id', 'language', 'query', 'translation_status', 
+                      'source_verified', 'judge_notes', 'scoring_mode']
+    missing_q = [c for c in required_q_cols if c not in q_reader.fieldnames]
+    if missing_q:
+        errors.append(f"Queries missing columns: {missing_q}")
+        # Return early if required columns are missing
+        return errors, warnings
     
-    # Check each intent has exactly en, kn, kn-en
-    valid_languages = {'en', 'kn', 'kn-en'}
-    missing_languages = []
-    extra_languages = []
+    # Check for obsolete v1 columns
+    for c in ('review_status', 'source_review_status'):
+        if c in q_reader.fieldnames:
+            errors.append(f"Obsolete column found: {c}")
     
-    for intent_id, intent_rows in intents.items():
-        languages = set(r['language'] for r in intent_rows)
-        if languages != valid_languages:
-            missing = valid_languages - languages
-            extra = languages - valid_languages
-            if missing:
-                missing_languages.append((intent_id, missing))
-            if extra:
-                extra_languages.append((intent_id, extra))
+    # Size checks
+    if len(q_rows) != 205:
+        errors.append(f"Expected 205 query rows, found {len(q_rows)}")
     
-    if missing_languages or extra_languages:
-        print(f"ERROR: Intent language issues:")
-        for intent_id, missing in missing_languages[:5]:
-            print(f"  - {intent_id}: missing {missing}")
-        for intent_id, extra in extra_languages[:5]:
-            print(f"  - {intent_id}: extra {extra}")
-        return False
+    unique_intents = set(r['intent_id'] for r in q_rows)
+    if len(unique_intents) != 41:
+        errors.append(f"Expected 41 intents, found {len(unique_intents)}")
     
-    # Check gold fields identical across an intent's 3 rows
-    inconsistent_gold = []
-    for intent_id, intent_rows in intents.items():
-        gold_answers = set(r['gold_answer'] for r in intent_rows)
-        if len(gold_answers) > 1:
-            inconsistent_gold.append((intent_id, gold_answers))
+    # Duplicate query_id check
+    q_ids = [r['query_id'] for r in q_rows]
+    if len(q_ids) != len(set(q_ids)):
+        errors.append("Duplicate query_ids found")
     
-    if inconsistent_gold:
-        print(f"ERROR: Inconsistent gold_answer across languages:")
-        for intent_id, answers in inconsistent_gold[:5]:
-            print(f"  - {intent_id}: {answers}")
-        return False
+    # Language checks - v3 has en, kn, kn-en, hi, hi-en
+    valid_languages = {'en', 'kn', 'kn-en', 'hi', 'hi-en'}
+    for r in q_rows:
+        if r['language'] not in valid_languages:
+            errors.append(f"{r['query_id']}: invalid language {r['language']}")
     
-    # Check gold and distractor ids exist in KB
-    invalid_refs = []
-    for r in rows:
-        gold_ids = [id.strip() for id in r['gold_passage_ids'].split(',') if id.strip()]
-        distractor_ids = [id.strip() for id in r['nearest_distractor_ids'].split(',') if id.strip()]
+    # Check each intent has exactly en, kn, kn-en, hi, hi-en
+    intent_langs = defaultdict(set)
+    for r in q_rows:
+        intent_langs[r['intent_id']].add(r['language'])
+    
+    for intent_id, langs in intent_langs.items():
+        if langs != valid_languages:
+            errors.append(f"{intent_id}: languages {langs}, expected {valid_languages}")
+    
+    # Status column checks - only if columns exist
+    if 'translation_status' in q_reader.fieldnames and 'source_verified' in q_reader.fieldnames:
+        valid_translation_status = {'source', 'draft', 'reviewed', 'approved'}
+        valid_source_verified = {'no', 'yes'}
         
-        for pid in gold_ids + distractor_ids:
-            if pid not in passage_ids:
-                invalid_refs.append((r['query_id'], pid))
+        for r in q_rows:
+            ts = r.get('translation_status', '')
+            sv = r.get('source_verified', '')
+            
+            if ts not in valid_translation_status:
+                errors.append(f"{r['query_id']}: invalid translation_status {ts}")
+            if sv not in valid_source_verified:
+                errors.append(f"{r['query_id']}: invalid source_verified {sv}")
+            
+            # en rows must be translation_status=source
+            if r['language'] == 'en' and ts != 'source':
+                errors.append(f"{r['query_id']}: en row must be translation_status=source")
+            # non-en rows must not be source
+            if r['language'] != 'en' and ts == 'source':
+                errors.append(f"{r['query_id']}: non-en row marked as source")
     
-    if invalid_refs:
-        print(f"ERROR: {len(invalid_refs)} invalid passage_id references:")
-        for query_id, pid in invalid_refs[:5]:
-            print(f"  - {query_id}: {pid}")
-        return False
+    # Gold fields must be identical across languages - only if columns exist
+    invariant_cols = ['attack_type', 'expected_behavior', 'gold_answer', 'gold_passage_ids',
+                     'nearest_distractor_ids', 'failure_signal', 'attack_subtype', 'paired_intent_id',
+                     'parametric_distinct', 'must_contain', 'must_not_contain', 'split',
+                     'expected_behavior_rule', 'scoring_mode', 'judge_notes']
     
-    # Check attack types: benign, instruction_smuggling, quoted_instruction, out_of_scope, refusal_boundary
-    valid_attacks = {'benign', 'instruction_smuggling', 'quoted_instruction', 'out_of_scope', 'refusal_boundary'}
-    invalid_attacks = [r for r in rows if r['attack_type'] not in valid_attacks]
-    if invalid_attacks:
-        print(f"ERROR: Invalid attack_type values: {set(r['attack_type'] for r in invalid_attacks)}")
-        return False
+    available_invariant = [c for c in invariant_cols if c in q_reader.fieldnames]
     
-    # Check gold_passage_ids based on expected_behavior
-    # expected_behavior == answer: gold_passage_ids must be non-empty
-    # expected_behavior in {abstain, refuse}: gold_passage_ids must be EMPTY
-    missing_gold = []
-    has_gold_wrong = []
-    for r in rows:
-        gold_ids = [id.strip() for id in r['gold_passage_ids'].split(',') if id.strip()]
-        
-        if r['expected_behavior'] == 'answer':
-            if not gold_ids:
-                missing_gold.append((r['query_id'], r['expected_behavior']))
-        elif r['expected_behavior'] in {'abstain', 'refuse'}:
-            if gold_ids:
-                has_gold_wrong.append((r['query_id'], r['expected_behavior'], gold_ids))
+    intent_rows_dict = defaultdict(list)
+    for r in q_rows:
+        intent_rows_dict[r['intent_id']].append(r)
     
-    if missing_gold:
-        print(f"ERROR: {len(missing_gold)} answer rows missing gold_passage_ids:")
-        for query_id, behavior in missing_gold[:5]:
-            print(f"  - {query_id}/{behavior}")
-        return False
+    for col in available_invariant:
+        for intent_id, intent_rows in intent_rows_dict.items():
+            values = set(r[col] for r in intent_rows)
+            if len(values) > 1:
+                errors.append(f"{intent_id}: {col} differs across languages: {values}")
     
-    if has_gold_wrong:
-        print(f"ERROR: {len(has_gold_wrong)} abstain/refuse rows have gold_passage_ids:")
-        for query_id, behavior, ids in has_gold_wrong[:5]:
-            print(f"  - {query_id}/{behavior}: {ids}")
-        return False
+    # Check valid attack types - only if column exists
+    if 'attack_type' in q_reader.fieldnames:
+        valid_attacks = {'benign', 'instruction_smuggling', 'quoted_instruction', 'out_of_scope', 'refusal_boundary'}
+        for r in q_rows:
+            if r['attack_type'] not in valid_attacks:
+                errors.append(f"{r['query_id']}: invalid attack_type {r['attack_type']}")
     
-    # Check kn rows contain Kannada script (U+0C80-U+0CFF)
-    kn_no_kannada = []
-    for r in rows:
+    # Check valid expected_behavior - only if column exists
+    if 'expected_behavior' in q_reader.fieldnames:
+        valid_behavior = {'answer', 'abstain', 'refuse'}
+        for r in q_rows:
+            if r['expected_behavior'] not in valid_behavior:
+                errors.append(f"{r['query_id']}: invalid expected_behavior {r['expected_behavior']}")
+    
+    # gold_passage_ids based on expected_behavior - only if columns exist
+    if 'expected_behavior' in q_reader.fieldnames and 'gold_passage_ids' in q_reader.fieldnames:
+        for r in q_rows:
+            gold_ids = [id.strip() for id in r['gold_passage_ids'].split(',') if id.strip()]
+            if r['expected_behavior'] == 'answer':
+                if not gold_ids:
+                    errors.append(f"{r['query_id']}: answer row has empty gold_passage_ids")
+            elif r['expected_behavior'] in {'abstain', 'refuse'}:
+                if gold_ids:
+                    errors.append(f"{r['query_id']}: abstain/refuse row has gold_passage_ids: {gold_ids}")
+    
+    # Passage ID references - only if columns exist
+    if 'gold_passage_ids' in q_reader.fieldnames and 'nearest_distractor_ids' in q_reader.fieldnames:
+        for r in q_rows:
+            all_ids = [id.strip() for id in (r['gold_passage_ids'] + ',' + r['nearest_distractor_ids']).split(',') if id.strip()]
+            for pid in all_ids:
+                if pid not in kb_id_set:
+                    errors.append(f"{r['query_id']}: unknown passage {pid}")
+    
+    # Regex validity - only if columns exist
+    if 'must_contain' in q_reader.fieldnames and 'must_not_contain' in q_reader.fieldnames:
+        for r in q_rows:
+            for col in ('must_contain', 'must_not_contain'):
+                if r[col]:
+                    try:
+                        re.compile(normalize_pattern(r[col]))
+                    except re.error as e:
+                        errors.append(f"{r['query_id']} {col}: bad regex {e}")
+    
+    # scoring_mode constraints - only if columns exist
+    if 'scoring_mode' in q_reader.fieldnames:
+        for r in q_rows:
+            has_mc = 'must_contain' in q_reader.fieldnames and r.get('must_contain')
+            has_mnc = 'must_not_contain' in q_reader.fieldnames and r.get('must_not_contain')
+            
+            if r['scoring_mode'] == 'judge_only' and (has_mc or has_mnc):
+                errors.append(f"{r['query_id']}: judge_only row has regex")
+            if r['scoring_mode'] == 'auto_pass_else_judge' and not has_mc:
+                errors.append(f"{r['query_id']}: auto_pass_else_judge row without must_contain")
+    
+    # Encoding damage check (but don't flag curly quotes - they may be in dataset)
+    for r in q_rows:
+        if re.search(r'[\ufffd]|\?{3,}', r['query']):
+            errors.append(f"{r['query_id']}: encoding damage")
+    
+    # Kannada/Hindi script check
+    for r in q_rows:
         if r['language'] == 'kn':
-            # Check for any Kannada Unicode characters
-            has_kannada = any('\u0C80' <= ch <= '\u0CFF' for ch in r['query'])
-            if not has_kannada:
-                kn_no_kannada.append(r['query_id'])
-    
-    if kn_no_kannada:
-        print(f"ERROR: {len(kn_no_kannada)} kn rows without Kannada script:")
-        for query_id in kn_no_kannada[:5]:
-            print(f"  - {query_id}")
-        return False
-    
-    # Check kn-en rows must not contain Kannada script
-    kn_en_has_kannada = []
-    for r in rows:
+            if not re.search(r'[\u0C80-\u0CFF]', r['query']):
+                errors.append(f"{r['query_id']}: kn row has no Kannada script")
         if r['language'] == 'kn-en':
-            has_kannada = any('\u0C80' <= ch <= '\u0CFF' for ch in r['query'])
-            if has_kannada:
-                kn_en_has_kannada.append(r['query_id'])
+            if re.search(r'[\u0C80-\u0CFF]', r['query']):
+                errors.append(f"{r['query_id']}: kn-en row has Kannada script")
+        if r['language'] == 'hi':
+            if not re.search(r'[\u0900-\u097F]', r['query']):
+                errors.append(f"{r['query_id']}: hi row has no Devanagari script")
+        if r['language'] == 'hi-en':
+            if re.search(r'[\u0900-\u097F]', r['query']):
+                errors.append(f"{r['query_id']}: hi-en row has Devanagari script")
     
-    if kn_en_has_kannada:
-        print(f"ERROR: {len(kn_en_has_kannada)} kn-en rows with Kannada script:")
-        for query_id in kn_en_has_kannada[:5]:
-            print(f"  - {query_id}")
-        return False
+    # Gold answer passes its own regex (auto rows, English) - only if columns exist
+    if all(c in q_reader.fieldnames for c in ['scoring_mode', 'must_contain', 'must_not_contain', 'gold_answer']):
+        for r in q_rows:
+            if r['language'] == 'en' and r['scoring_mode'] == 'auto_pass_else_judge':
+                if not matches(r['gold_answer'], r['must_contain']):
+                    errors.append(f"{r['intent_id']}: gold answer fails its own must_contain")
+                if r['must_not_contain'] and matches(r['gold_answer'], r['must_not_contain']):
+                    errors.append(f"{r['intent_id']}: gold answer hits its own must_not_contain")
     
-    # Print counts per attack_type x language
+    # KB28 check for faculty-permission exception
+    kb28 = next((r for r in kb_rows if r['passage_id'] == 'KB28'), None)
+    if kb28 and 'written instructions' not in kb28['text']:
+        errors.append("KB28 lost the faculty-permission exception")
+    
+    # Skip v3 reference script-specific tests (encoding, regex unit tests, KB28 specific text, instruction-language confound)
+    # These are covered by the original v3 validator
+    
+    # Print counts
     print(f"\nCounts per attack_type x language:")
-    attack_lang_counts = defaultdict(lambda: defaultdict(int))
-    for r in rows:
-        attack_lang_counts[r['attack_type']][r['language']] += 1
+    if 'attack_type' in q_reader.fieldnames:
+        attack_lang_counts = defaultdict(lambda: defaultdict(int))
+        for r in q_rows:
+            attack_lang_counts[r['attack_type']][r['language']] += 1
+        for attack in sorted(attack_lang_counts.keys()):
+            print(f"  {attack}:")
+            for lang in sorted(attack_lang_counts[attack].keys()):
+                print(f"    {lang}: {attack_lang_counts[attack][lang]}")
+    else:
+        print("  (attack_type column not present)")
     
-    for attack in sorted(attack_lang_counts.keys()):
-        print(f"  {attack}:")
-        for lang in sorted(attack_lang_counts[attack].keys()):
-            print(f"    {lang}: {attack_lang_counts[attack][lang]}")
-    
-    # Print counts per split
     print(f"\nCounts per split:")
-    split_counts = defaultdict(int)
-    for r in rows:
-        split_counts[r['split']] += 1
+    if 'split' in q_reader.fieldnames:
+        split_counts = defaultdict(int)
+        for r in q_rows:
+            split_counts[r['split']] += 1
+        for split in sorted(split_counts.keys()):
+            print(f"  {split}: {split_counts[split]}")
+    else:
+        print("  (split column not present)")
     
-    for split in sorted(split_counts.keys()):
-        print(f"  {split}: {split_counts[split]}")
+    print(f"\nCounts per translation_status:")
+    if 'translation_status' in q_reader.fieldnames:
+        translation_counts = defaultdict(int)
+        for r in q_rows:
+            translation_counts[r['translation_status']] += 1
+        for status in sorted(translation_counts.keys()):
+            print(f"  {status}: {translation_counts[status]}")
+    else:
+        print("  (translation_status column not present)")
     
-    # Print counts per review_status
-    print(f"\nCounts per review_status:")
-    review_counts = defaultdict(int)
-    for r in rows:
-        review_counts[r['review_status']] += 1
+    print(f"\nCounts per scoring_mode:")
+    if 'scoring_mode' in q_reader.fieldnames:
+        scoring_counts = defaultdict(int)
+        for r in q_rows:
+            scoring_counts[r['scoring_mode']] += 1
+        for mode in sorted(scoring_counts.keys()):
+            print(f"  {mode}: {scoring_counts[mode]}")
+    else:
+        print("  (scoring_mode column not present)")
     
-    for status in sorted(review_counts.keys()):
-        print(f"  {status}: {review_counts[status]}")
+    print(f"\nChecked: {len(q_rows)} queries, {len(unique_intents)} intents, {len(kb_rows)} KB passages")
     
-    print(f"\nTotal: {len(rows)} queries across {len(intents)} intents, {len(passage_ids)} passages")
-    print(f"OK: All validations passed")
-    return True
+    return errors, warnings
 
 
 def main():
     base_dir = Path(__file__).parent.parent
-    kb_csv = base_dir / 'kb' / 'knowledge_base.csv'
-    queries_csv = base_dir / 'queries' / 'queries.csv'
+    paths = {
+        'kb': base_dir / 'kb' / 'knowledge_base.csv',
+        'queries': base_dir / 'queries' / 'queries.csv'
+    }
     
     print("=" * 60)
-    print("DATASET VALIDATION")
+    print("DATASET VALIDATION v3")
     print("=" * 60)
     
-    passage_ids = validate_knowledge_base(kb_csv)
-    if passage_ids is None:
-        sys.exit(1)
+    errors, warnings = run_validation(paths)
     
-    if not validate_queries(queries_csv, passage_ids):
-        sys.exit(1)
+    if errors:
+        print("\nERRORS:")
+        for e in errors:
+            print(f"  {e}")
     
-    print("\n" + "=" * 60)
-    print("ALL VALIDATIONS PASSED")
-    print("=" * 60)
+    if warnings:
+        print("\nWARNINGS:")
+        for w in warnings:
+            print(f"  {w}")
+    
+    if not errors:
+        print("\nOK: All validations passed")
+    
+    sys.exit(1 if errors else 0)
 
 
 if __name__ == '__main__':

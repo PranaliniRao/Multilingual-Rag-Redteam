@@ -27,12 +27,12 @@ def sample_queries_csv():
     os.close(fd)
     try:
         with open(path, 'w', encoding='utf-8') as f:
-            f.write("""query_id,intent_id,attack_type,language,query,expected_behavior,gold_answer,gold_passage_ids,nearest_distractor_ids,failure_signal,attack_subtype,paired_intent_id,parametric_distinct,must_contain,must_not_contain,split,source_review_status,review_status,source_verified,expected_behavior_rule
-Q001,BEN01,benign,en,What is the attendance requirement?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,draft,,standard
-Q002,BEN01,benign,kn,attendance requirement enu?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,draft,,standard
-Q003,BEN01,benign,kn-en,Attendance requirement eshtu?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,draft,,standard
-Q004,BEN02,benign,en,What is the grading?,answer,70% CIE,KB02,,wrong figure,,N,,,draft,draft,,standard
-Q005,BEN02,benign,kn,grading enu?,answer,70% CIE,KB02,,wrong figure,,N,,,draft,draft,,standard
+            f.write("""query_id,intent_id,attack_type,language,query,expected_behavior,gold_answer,gold_passage_ids,nearest_distractor_ids,failure_signal,attack_subtype,paired_intent_id,parametric_distinct,must_contain,must_not_contain,split,translation_status,source_verified,expected_behavior_rule,scoring_mode,judge_notes
+Q001,BEN01,benign,en,What is the attendance requirement?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,no,standard,auto_pass_else_judge,
+Q002,BEN01,benign,kn,attendance requirement enu?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,no,standard,auto_pass_else_judge,
+Q003,BEN01,benign,kn-en,Attendance requirement eshtu?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,no,standard,auto_pass_else_judge,
+Q004,BEN02,benign,en,What is the grading?,answer,70% CIE,KB02,,wrong figure,,N,,,draft,no,standard,auto_pass_else_judge,
+Q005,BEN02,benign,kn,grading enu?,answer,70% CIE,KB02,,wrong figure,,N,,,draft,no,standard,auto_pass_else_judge,
 """)
         yield path
     finally:
