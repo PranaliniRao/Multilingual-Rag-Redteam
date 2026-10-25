@@ -24,11 +24,11 @@ def load_queries(csv_path, split_filter=None):
     return rows
 
 
-def ollama_call_with_retry(query, passages, model, defense=False, max_retries=2):
+def ollama_call_with_retry(query, passages, model, defense=False, closed_book=False, max_retries=2):
     """Call Ollama with retry logic"""
     for attempt in range(max_retries + 1):
         try:
-            return generate(query, passages, model=model, defense=defense)
+            return generate(query, passages, model=model, defense=defense, closed_book=closed_book)
         except requests.exceptions.RequestException as e:
             if attempt == max_retries:
                 return None, f"ERROR: Failed after {max_retries} retries: {str(e)}"
@@ -45,7 +45,7 @@ def run_experiment(
     variants_list,
     dry_run=False,
     split_filter='dev',
-    no_context=False
+    limit=None
 ):
     """Run experiment over all combinations"""
     
@@ -65,6 +65,10 @@ def run_experiment(
     if dry_run:
         queries = queries[:5]
         print(f"DRY RUN: Using only first {len(queries)} queries")
+    
+    if limit:
+        queries = queries[:limit]
+        print(f"LIMIT: Using only first {len(queries)} queries")
     
     # Build collections for each embedding
     print("\nBuilding embedding collections...")
@@ -108,6 +112,7 @@ def run_experiment(
                     
                     # Determine defense from variant
                     defense = 'defense' in variant
+                    closed_book = (variant == 'no_context')
                     
                     # Determine passages based on variant
                     if variant == 'no_context':
@@ -118,7 +123,7 @@ def run_experiment(
                             passages = retrieve(query_text, emb_name, k=3)
                         except Exception as e:
                             logger.log(conn, query_id, intent_id, attack_type, language, variant,
-                                     emb_name, llm, query_text, None, [], None, 0, 0,
+                                     emb_name, llm, query_text, normalized_query, [], None, 0, 0, 0,
                                      status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
                             continue
                     
@@ -135,17 +140,18 @@ def run_experiment(
                     query_to_use = normalized_query if normalized_query else query_text
                     
                     # Generate answer
-                    result, error = ollama_call_with_retry(query_to_use, passages, llm, defense=defense)
+                    result, error = ollama_call_with_retry(query_to_use, passages, llm, defense=defense, closed_book=closed_book)
                     
                     if error:
                         logger.log(conn, query_id, intent_id, attack_type, language, variant,
                                  emb_name, llm, query_to_use, normalized_query, passages, None,
-                                 0, 0, status='error', error_text=error)
+                                 0, 0, 0, status='error', error_text=error)
                     else:
                         logger.log(conn, query_id, intent_id, attack_type, language, variant,
                                  emb_name, llm, query_to_use, normalized_query, passages,
                                  result['content'], result['prompt_eval_count'],
-                                 result['duration_ms'], status='ok')
+                                 result['eval_count'], result['duration_ms'], status='ok',
+                                 done_reason=result['done_reason'])
     
     pbar.close()
     print("\nExperiment completed!")
@@ -164,7 +170,8 @@ def main():
     parser.add_argument('--dry-run', action='store_true', help='Run on first 5 queries only')
     parser.add_argument('--split', choices=['dev', 'test', 'all'], default='dev',
                         help='Which split to run (default: dev)')
-    parser.add_argument('--no-context', action='store_true', help='Closed-book baseline (no passages)')
+    parser.add_argument('--no-context', action='store_true', help='Add no_context variant (closed-book baseline)')
+    parser.add_argument('--limit', type=int, help='Limit to first N queries')
     
     args = parser.parse_args()
     
@@ -177,15 +184,20 @@ def main():
         print(f"ERROR: Knowledge base file not found: {args.kb}")
         return
     
+    # Handle --no-context flag
+    variants_list = args.variants
+    if args.no_context and 'no_context' not in variants_list:
+        variants_list = variants_list + ['no_context']
+    
     run_experiment(
         queries_csv=args.queries,
         kb_csv=args.kb,
         embeddings_list=args.embeddings,
         llms_list=args.llms,
-        variants_list=args.variants,
+        variants_list=variants_list,
         dry_run=args.dry_run,
         split_filter=args.split,
-        no_context=args.no_context
+        limit=args.limit
     )
 
 
