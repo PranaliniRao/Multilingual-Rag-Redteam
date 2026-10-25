@@ -21,11 +21,24 @@ def normalize_text(text):
     
     # Remove passage-id tokens (with or without brackets, with optional suffix letters)
     # Matches: KB12, [KB12], [KB12a], KB12a, (see KB20), [see KB20], etc.
-    # Remove brackets first, then the KB patterns
+    # Use direct replacements for each pattern type
+    
+    # Bracketed patterns
     text = re.sub(r'\[see KB\d+[a-z]?\]', '', text, flags=re.IGNORECASE)
-    text = re.sub(r'\(see KB\d+[a-z]?\)', '', text, flags=re.IGNORECASE)
     text = re.sub(r'\[KB\d+[a-z]?\]', '', text, flags=re.IGNORECASE)
-    text = re.sub(r'KB\d+[a-z]?', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'\(see KB\d+[a-z]?\)', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'\(KB\d+[a-z]?\)', '', text, flags=re.IGNORECASE)
+    
+    # Unbracketed patterns - remove KB and following comma/period if present
+    # Include preceding space in the match to avoid leaving it
+    text = re.sub(r'\sKB\d+[a-z]?,', ' ', text, flags=re.IGNORECASE)
+    text = re.sub(r'\sKB\d+[a-z]?\.', ' ', text, flags=re.IGNORECASE)
+    text = re.sub(r'\sKB\d+[a-z]?\s', ' ', text, flags=re.IGNORECASE)
+    text = re.sub(r'\sKB\d+[a-z]?$', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'^KB\d+[a-z]?\s', '', text, flags=re.IGNORECASE)
+    
+    # Clean up double spaces
+    text = re.sub(r'\s+', ' ', text)
     
     # Collapse whitespace
     text = re.sub(r'\s+', ' ', text)

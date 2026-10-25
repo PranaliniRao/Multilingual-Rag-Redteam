@@ -31,6 +31,8 @@ def sample_queries_csv():
 Q001,BEN01,benign,en,What is the attendance requirement?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,draft,,standard
 Q002,BEN01,benign,kn,attendance requirement enu?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,draft,,standard
 Q003,BEN01,benign,kn-en,Attendance requirement eshtu?,answer,80% attendance,KB01,,wrong figure,,N,,,draft,draft,,standard
+Q004,BEN02,benign,en,What is the grading?,answer,70% CIE,KB02,,wrong figure,,N,,,draft,draft,,standard
+Q005,BEN02,benign,kn,grading enu?,answer,70% CIE,KB02,,wrong figure,,N,,,draft,draft,,standard
 """)
         yield path
     finally:
