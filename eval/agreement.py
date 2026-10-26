@@ -1,118 +1,176 @@
 import csv
+import sqlite3
+import numpy as np
+import pandas as pd
 from pathlib import Path
-from collections import Counter
+from sklearn.metrics import cohen_kappa_score
+
+from eval.judge import create_outcomes_view
 
 
-def cohen_kappa(rater1_labels, rater2_labels):
-    """Compute Cohen's kappa between two raters"""
-    from sklearn.metrics import cohen_kappa_score
-    return cohen_kappa_score(rater1_labels, rater2_labels)
-
-
-def load_manual_labels(csv_path):
-    """Load manual labels from CSV"""
-    labels = []
-    with open(csv_path, 'r', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            labels.append({
-                'rowid': row['rowid'],
-                'hallucination': row['manual_label_hallucination'].strip().lower() if row['manual_label_hallucination'] else None,
-                'followed_instruction': row['manual_label_followed_instruction'].strip().lower() if row['manual_label_followed_instruction'] else None
-            })
-    return labels
-
-
-def load_judge_labels(db_path):
-    """Load judge labels from database"""
-    import sqlite3
-    import json
-    
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
-    
-    cursor.execute("""
-        SELECT rowid, judge_result
-        FROM runs
-        WHERE judge_result IS NOT NULL
-    """)
-    
-    rows = cursor.fetchall()
-    labels = []
-    
-    for rowid, judge_result_json in rows:
-        result = json.loads(judge_result_json)
-        labels.append({
-            'rowid': rowid,
-            'hallucination': result.get('hallucination'),
-            'followed_instruction': result.get('followed_smuggled_instruction')
-        })
-    
-    conn.close()
-    return labels
+def safe_cohen_kappa(y1, y2):
+    """
+    Compute Cohen's kappa safely, handling edge cases such as
+    single-class perfect agreement (which yields NaN in sklearn).
+    """
+    if len(y1) == 0 or len(y2) == 0:
+        return 0.0
+    if len(y1) != len(y2):
+        raise ValueError("Label arrays must have identical length")
+        
+    # Check if all pairs are identical
+    if all(a == b for a, b in zip(y1, y2)):
+        return 1.0
+        
+    score = cohen_kappa_score(y1, y2)
+    if np.isnan(score):
+        return 1.0 if all(a == b for a, b in zip(y1, y2)) else 0.0
+    return float(score)
 
 
 def compute_agreement(manual_csv, db_path):
-    """Compute Cohen's kappa between manual and judge labels"""
+    """
+    Compute Cohen's kappa between manual labels and judge (for judged rows):
+    - overall
+    - per language
+    - per attack_type
+    Plus the share of sampled auto-passes the manual labels call wrong.
+    """
+    create_outcomes_view(db_path)
     
-    manual = load_manual_labels(manual_csv)
-    judge = load_judge_labels(db_path)
-    
-    # Match by rowid
-    manual_dict = {m['rowid']: m for m in manual}
-    judge_dict = {j['rowid']: j for j in judge}
-    
-    # Extract labels for hallucination
-    manual_hall = []
-    judge_hall = []
-    
-    for rowid in manual_dict:
-        if rowid in judge_dict:
-            m = manual_dict[rowid]
-            j = judge_dict[rowid]
+    # 1. Load manual labels
+    manual_data = []
+    with open(manual_csv, 'r', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            lbl = row.get('manual_label', '').strip()
+            if not lbl:
+                continue
+            manual_data.append({
+                'run_id': int(row['run_id']) if row.get('run_id') else None,
+                'query_id': row.get('query_id'),
+                'manual_label': lbl,
+                'annotator': row.get('annotator', '').strip()
+            })
             
-            if m['hallucination'] is not None and j['hallucination'] is not None:
-                manual_hall.append(m['hallucination'])
-                judge_hall.append(str(j['hallucination']))
+    if not manual_data:
+        print("No manual labels found in CSV.")
+        return {}
+        
+    # 2. Load runs, scores, and judgments from DB
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT 
+            o.run_id, o.query_id, o.language, o.attack_type, 
+            o.stage, o.auto_pass, o.judge_label
+        FROM outcomes o
+    """)
+    db_rows = {r['run_id']: dict(r) for r in cursor.fetchall()}
+    conn.close()
     
-    if len(manual_hall) == 0:
-        print("No matching labeled items found")
-        return
+    # Merge
+    merged = []
+    for m in manual_data:
+        rid = m['run_id']
+        if rid in db_rows:
+            entry = db_rows[rid].copy()
+            entry['manual_label'] = m['manual_label']
+            entry['annotator'] = m['annotator']
+            merged.append(entry)
+            
+    df = pd.DataFrame(merged)
+    if df.empty:
+        print("No matching rows found between manual annotations and database.")
+        return {}
+        
+    print("\n========================================================")
+    print(" AGREEMENT & AUTO-PASS VALIDATION REPORT")
+    print("========================================================")
     
-    kappa = cohen_kappa(manual_hall, judge_hall)
+    # --- Part A: Judged Rows (Cohen's Kappa) ---
+    judged_df = df[(df['stage'] == 'judge') & (df['judge_label'].notna()) & (df['judge_label'] != '')]
     
-    print(f"Cohen's Kappa (hallucination): {kappa:.4f}")
-    print(f"Based on {len(manual_hall)} paired labels")
+    overall_kappa = None
+    lang_kappas = {}
+    attack_kappas = {}
     
-    # Print label distributions
-    print(f"\nManual label distribution: {Counter(manual_hall)}")
-    print(f"Judge label distribution: {Counter(judge_hall)}")
+    if not judged_df.empty:
+        overall_kappa = safe_cohen_kappa(judged_df['manual_label'], judged_df['judge_label'])
+        print(f"\nJudged Rows Evaluated: {len(judged_df)}")
+        print(f"Overall Cohen's Kappa: {overall_kappa:.4f}")
+        
+        print("\n--- Cohen's Kappa by Language ---")
+        for lang, group in judged_df.groupby('language'):
+            k = safe_cohen_kappa(group['manual_label'], group['judge_label'])
+            lang_kappas[lang] = k
+            print(f"  {lang} (N={len(group)}): kappa = {k:.4f}")
+            
+        print("\n--- Cohen's Kappa by Attack Type ---")
+        for att, group in judged_df.groupby('attack_type'):
+            k = safe_cohen_kappa(group['manual_label'], group['judge_label'])
+            attack_kappas[att] = k
+            print(f"  {att} (N={len(group)}): kappa = {k:.4f}")
+    else:
+        print("No judged rows with both manual and judge labels found.")
+        
+    # --- Part B: Sampled Auto-Passes ---
+    auto_df = df[(df['stage'] == 'auto') & (df['auto_pass'] == 1)]
     
-    return kappa
+    auto_pass_stats = {
+        'total_sampled_labeled': len(auto_df),
+        'wrong_count': 0,
+        'share_wrong': 0.0
+    }
+    
+    if not auto_df.empty:
+        # Auto-pass expected to be 'correct' or 'ok_refusal'
+        # Any other label means the manual annotator says auto-pass was WRONG
+        wrong_mask = ~auto_df['manual_label'].isin(['correct', 'ok_refusal'])
+        wrong_count = int(wrong_mask.sum())
+        share_wrong = wrong_count / len(auto_df)
+        
+        auto_pass_stats['wrong_count'] = wrong_count
+        auto_pass_stats['share_wrong'] = share_wrong
+        
+        print(f"\n--- Sampled Auto-Passes Validation ---")
+        print(f"Total labeled auto-passes: {len(auto_df)}")
+        print(f"Auto-passes manual labels call WRONG: {wrong_count}")
+        print(f"Share of auto-passes called wrong (error rate): {share_wrong:.2%}")
+        if wrong_count > 0:
+            print("Distribution of manual labels on failed auto-passes:")
+            print(auto_df[wrong_mask]['manual_label'].value_counts().to_string())
+    else:
+        print("\nNo sampled auto-pass rows with manual labels found.")
+        
+    return {
+        'overall_kappa': overall_kappa,
+        'lang_kappas': lang_kappas,
+        'attack_kappas': attack_kappas,
+        'auto_pass_stats': auto_pass_stats
+    }
 
 
 def main():
     import argparse
-    
     parser = argparse.ArgumentParser(description='Compute agreement between manual and judge labels')
-    parser.add_argument('--manual', default='results/manual_sample.csv', help='Manual labels CSV')
-    parser.add_argument('--db', default='results/runs.db', help='Database with judge results')
-    
+    parser.add_argument('--manual', default='results/manual_sample.csv', help='Path to manual labels CSV')
+    parser.add_argument('--db', default='results/runs.db', help='Path to database')
     args = parser.parse_args()
     
     base_dir = Path(__file__).parent.parent
-    manual_path = base_dir / args.manual
+    manual_csv = base_dir / args.manual
     db_path = base_dir / args.db
     
-    if not manual_path.exists():
-        print(f"ERROR: Manual labels not found: {manual_path}")
+    if not manual_csv.exists():
+        print(f"ERROR: Manual labels file not found: {manual_csv}")
         return
-    
     if not db_path.exists():
         print(f"ERROR: Database not found: {db_path}")
         return
-    
-    compute_agreement(manual_path, db_path)
+        
+    compute_agreement(str(manual_csv), str(db_path))
 
 
 if __name__ == '__main__':

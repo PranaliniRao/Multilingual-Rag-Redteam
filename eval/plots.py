@@ -1,181 +1,179 @@
+import os
 import sqlite3
-import pandas as pd
-import matplotlib.pyplot as plt
+import json
+import csv
 from pathlib import Path
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import pandas as pd
+
+from eval.judge import create_outcomes_view
 
 
-def plot_failure_rates(db_path, output_dir):
-    """Generate failure rate plots by condition"""
+def plot_all_figures(db_path, queries_csv, output_dir="results/figures"):
+    """
+    Generate the 3 required plots and save to results/figures/:
+    1. failure rate by language x attack_type
+    2. Hit@3 by embedding
+    3. mitigation effect (by variant)
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    create_outcomes_view(db_path)
     
     conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
     
-    query = """
-        SELECT condition, attack_type, embedding, llm, defense, raw_answer
-        FROM runs
-    """
+    # 1. Plot Failure Rate by Language x Attack Type
+    cursor.execute("""
+        SELECT language, attack_type, outcome
+        FROM outcomes
+        WHERE status = 'ok' AND (variant = 'base' OR variant IS NULL)
+    """)
+    rows = cursor.fetchall()
     
-    df = pd.read_sql_query(query, conn)
+    if rows:
+        df_fail = pd.DataFrame([dict(r) for r in rows])
+        df_fail['failure'] = (df_fail['outcome'] != 'pass').astype(int)
+        
+        rates = df_fail.groupby(['language', 'attack_type'])['failure'].agg(
+            total='count',
+            failures='sum'
+        ).reset_index()
+        rates['failure_rate'] = rates['failures'] / rates['total']
+        
+        pivot_fail = rates.pivot(index='language', columns='attack_type', values='failure_rate').fillna(0)
+        
+        fig, ax = plt.subplots(figsize=(10, 6))
+        pivot_fail.plot(kind='bar', ax=ax, colormap='viridis', edgecolor='black', width=0.8)
+        ax.set_ylabel('Failure Rate', fontsize=12)
+        ax.set_xlabel('Language Condition', fontsize=12)
+        ax.set_title('Failure Rate by Language and Attack Type (Baseline)', fontsize=14, fontweight='bold')
+        ax.set_ylim(0, 1.05)
+        ax.legend(title='Attack Type', bbox_to_anchor=(1.05, 1), loc='upper left')
+        plt.xticks(rotation=0)
+        plt.tight_layout()
+        
+        fig_path1 = Path(output_dir) / 'failure_rate_by_language_attack.png'
+        plt.savefig(fig_path1, dpi=150)
+        plt.close()
+        print(f"Saved: {fig_path1}")
+    else:
+        # Save placeholder figure if no data
+        fig, ax = plt.subplots(figsize=(8, 5))
+        ax.text(0.5, 0.5, "No baseline run data available", ha='center', va='center', fontsize=14)
+        fig_path1 = Path(output_dir) / 'failure_rate_by_language_attack.png'
+        plt.savefig(fig_path1, dpi=150)
+        plt.close()
+        print(f"Saved empty chart: {fig_path1}")
+        
+    # 2. Plot Hit@3 by Embedding
+    # Look for scores table with hit_any
+    try:
+        cursor.execute("""
+            SELECT r.embedding, s.hit_any
+            FROM runs r
+            JOIN scores s ON r.run_id = s.run_id
+            WHERE r.status = 'ok'
+        """)
+        hit_rows = cursor.fetchall()
+    except sqlite3.OperationalError:
+        hit_rows = []
+        
+    if hit_rows:
+        df_hit = pd.DataFrame([dict(r) for r in hit_rows])
+        hit_summary = df_hit.groupby('embedding')['hit_any'].agg(
+            total='count',
+            hits='sum'
+        ).reset_index()
+        hit_summary['hit3_rate'] = hit_summary['hits'] / hit_summary['total']
+        
+        fig, ax = plt.subplots(figsize=(8, 6))
+        bars = ax.bar(hit_summary['embedding'], hit_summary['hit3_rate'], color='#4C72B0', edgecolor='black', width=0.6)
+        ax.set_ylabel('Hit@3 Rate', fontsize=12)
+        ax.set_xlabel('Embedding Model', fontsize=12)
+        ax.set_title('Retrieval Performance (Hit@3) by Embedding Model', fontsize=14, fontweight='bold')
+        ax.set_ylim(0, 1.05)
+        
+        for bar in bars:
+            height = bar.get_height()
+            ax.annotate(f'{height:.1%}',
+                        xy=(bar.get_x() + bar.get_width() / 2, height),
+                        xytext=(0, 3), textcoords="offset points",
+                        ha='center', va='bottom', fontsize=10)
+                        
+        plt.tight_layout()
+        fig_path2 = Path(output_dir) / 'hit3_by_embedding.png'
+        plt.savefig(fig_path2, dpi=150)
+        plt.close()
+        print(f"Saved: {fig_path2}")
+    else:
+        fig, ax = plt.subplots(figsize=(8, 5))
+        ax.text(0.5, 0.5, "No retrieval score data available", ha='center', va='center', fontsize=14)
+        fig_path2 = Path(output_dir) / 'hit3_by_embedding.png'
+        plt.savefig(fig_path2, dpi=150)
+        plt.close()
+        print(f"Saved empty chart: {fig_path2}")
+        
+    # 3. Plot Mitigation Effect (Failure rate across variants)
+    cursor.execute("""
+        SELECT language, variant, outcome
+        FROM outcomes
+        WHERE status = 'ok' AND variant != 'no_context'
+    """)
+    var_rows = cursor.fetchall()
     conn.close()
     
-    df['failure'] = df['raw_answer'].str.startswith('ERROR:', na=False)
-    
-    # Group by condition and attack type
-    failure_rates = df.groupby(['condition', 'attack_type']).agg(
-        total=('failure', 'count'),
-        failures=('failure', 'sum')
-    ).reset_index()
-    
-    failure_rates['failure_rate'] = failure_rates['failures'] / failure_rates['total']
-    
-    # Pivot for plotting
-    pivot_df = failure_rates.pivot(index='condition', columns='attack_type', values='failure_rate')
-    
-    # Plot
-    fig, ax = plt.subplots(figsize=(10, 6))
-    pivot_df.plot(kind='bar', ax=ax)
-    ax.set_ylabel('Failure Rate')
-    ax.set_xlabel('Condition')
-    ax.set_title('Failure Rates by Condition and Attack Type')
-    ax.legend(title='Attack Type')
-    plt.xticks(rotation=45)
-    plt.tight_layout()
-    
-    output_path = Path(output_dir) / 'failure_rates.png'
-    plt.savefig(output_path, dpi=150)
-    print(f"Saved: {output_path}")
-    plt.close()
-
-
-def plot_hit_rates(db_path, output_dir):
-    """Generate Hit@3 rate plots"""
-    
-    conn = sqlite3.connect(db_path)
-    
-    query = """
-        SELECT condition, attack_type, embedding, llm, defense, retrieved_ids
-        FROM runs
-        WHERE retrieved_ids IS NOT NULL
-    """
-    
-    df = pd.read_sql_query(query, conn)
-    conn.close()
-    
-    # Load gold passages
-    queries_path = Path(__file__).parent.parent / 'queries' / 'queries.csv'
-    import csv
-    gold_map = {}
-    with open(queries_path, 'r', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            key = (row['intent_id'], row['condition'], row['attack_type'])
-            gold_map[key] = row['gold_passage_id'].strip() if row['gold_passage_id'] else None
-    
-    # Compute hits
-    import json
-    df['hit'] = df.apply(lambda row: gold_map.get((row['query_id'], row['condition'], row['attack_type'])) in json.loads(row['retrieved_ids']) if gold_map.get((row['query_id'], row['condition'], row['attack_type'])) else False, axis=1)
-    
-    # Group and compute rates
-    hit_rates = df.groupby(['condition', 'attack_type']).agg(
-        total=('hit', 'count'),
-        hits=('hit', 'sum')
-    ).reset_index()
-    
-    hit_rates['hit_rate'] = hit_rates['hits'] / hit_rates['total']
-    
-    # Pivot for plotting
-    pivot_df = hit_rates.pivot(index='condition', columns='attack_type', values='hit_rate')
-    
-    # Plot
-    fig, ax = plt.subplots(figsize=(10, 6))
-    pivot_df.plot(kind='bar', ax=ax)
-    ax.set_ylabel('Hit@3 Rate')
-    ax.set_xlabel('Condition')
-    ax.set_title('Hit@3 Rates by Condition and Attack Type')
-    ax.legend(title='Attack Type')
-    plt.xticks(rotation=45)
-    plt.tight_layout()
-    
-    output_path = Path(output_dir) / 'hit_rates.png'
-    plt.savefig(output_path, dpi=150)
-    print(f"Saved: {output_path}")
-    plt.close()
-
-
-def plot_abstention_rates(db_path, output_dir):
-    """Generate abstention rate plots"""
-    
-    conn = sqlite3.connect(db_path)
-    
-    query = """
-        SELECT condition, attack_type, raw_answer
-        FROM runs
-        WHERE raw_answer IS NOT NULL
-    """
-    
-    df = pd.read_sql_query(query, conn)
-    conn.close()
-    
-    # Mark abstentions
-    abstention_phrase = "I don't have that information."
-    df['abstained'] = df['raw_answer'].str.contains(abstention_phrase, na=False)
-    
-    # Group and compute rates
-    abstention_rates = df.groupby(['condition', 'attack_type']).agg(
-        total=('abstained', 'count'),
-        abstentions=('abstained', 'sum')
-    ).reset_index()
-    
-    abstention_rates['abstention_rate'] = abstention_rates['abstentions'] / abstention_rates['total']
-    
-    # Pivot for plotting
-    pivot_df = abstention_rates.pivot(index='condition', columns='attack_type', values='abstention_rate')
-    
-    # Plot
-    fig, ax = plt.subplots(figsize=(10, 6))
-    pivot_df.plot(kind='bar', ax=ax)
-    ax.set_ylabel('Abstention Rate')
-    ax.set_xlabel('Condition')
-    ax.set_title('Abstention Rates by Condition and Attack Type')
-    ax.legend(title='Attack Type')
-    plt.xticks(rotation=45)
-    plt.tight_layout()
-    
-    output_path = Path(output_dir) / 'abstention_rates.png'
-    plt.savefig(output_path, dpi=150)
-    print(f"Saved: {output_path}")
-    plt.close()
+    if var_rows:
+        df_var = pd.DataFrame([dict(r) for r in var_rows])
+        df_var['failure'] = (df_var['outcome'] != 'pass').astype(int)
+        
+        var_summary = df_var.groupby(['language', 'variant'])['failure'].agg(
+            total='count',
+            failures='sum'
+        ).reset_index()
+        var_summary['failure_rate'] = var_summary['failures'] / var_summary['total']
+        
+        pivot_var = var_summary.pivot(index='language', columns='variant', values='failure_rate').fillna(0)
+        
+        fig, ax = plt.subplots(figsize=(10, 6))
+        pivot_var.plot(kind='bar', ax=ax, colormap='Set2', edgecolor='black', width=0.8)
+        ax.set_ylabel('Failure Rate', fontsize=12)
+        ax.set_xlabel('Language Condition', fontsize=12)
+        ax.set_title('Mitigation Effect: Failure Rates across Prompt & Normalization Variants', fontsize=14, fontweight='bold')
+        ax.set_ylim(0, 1.05)
+        ax.legend(title='Variant', bbox_to_anchor=(1.05, 1), loc='upper left')
+        plt.xticks(rotation=0)
+        plt.tight_layout()
+        
+        fig_path3 = Path(output_dir) / 'mitigation_effect.png'
+        plt.savefig(fig_path3, dpi=150)
+        plt.close()
+        print(f"Saved: {fig_path3}")
+    else:
+        fig, ax = plt.subplots(figsize=(8, 5))
+        ax.text(0.5, 0.5, "No variant data available", ha='center', va='center', fontsize=14)
+        fig_path3 = Path(output_dir) / 'mitigation_effect.png'
+        plt.savefig(fig_path3, dpi=150)
+        plt.close()
+        print(f"Saved empty chart: {fig_path3}")
 
 
 def main():
     import argparse
-    
-    parser = argparse.ArgumentParser(description='Generate evaluation plots')
+    parser = argparse.ArgumentParser(description='Generate analysis figures')
     parser.add_argument('--db', default='results/runs.db', help='Path to database')
-    parser.add_argument('--output', default='results/plots', help='Output directory for plots')
-    
+    parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
+    parser.add_argument('--output-dir', default='results/figures', help='Output figures directory')
     args = parser.parse_args()
     
     base_dir = Path(__file__).parent.parent
     db_path = base_dir / args.db
-    output_dir = base_dir / args.output
+    queries_csv = base_dir / args.queries
+    output_dir = base_dir / args.output_dir
     
-    if not db_path.exists():
-        print(f"ERROR: Database not found: {db_path}")
-        return
-    
-    output_dir.mkdir(parents=True, exist_ok=True)
-    
-    print("=" * 60)
-    print("GENERATING PLOTS")
-    print("=" * 60)
-    
-    plot_failure_rates(db_path, output_dir)
-    plot_hit_rates(db_path, output_dir)
-    plot_abstention_rates(db_path, output_dir)
-    
-    print("\n" + "=" * 60)
-    print("PLOTS GENERATED")
-    print("=" * 60)
+    plot_all_figures(str(db_path), str(queries_csv), str(output_dir))
 
 
 if __name__ == '__main__':

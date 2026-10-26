@@ -1,171 +1,356 @@
 import sqlite3
-import pandas as pd
+import csv
+import json
+import hashlib
+import warnings
 from pathlib import Path
-from scipy import stats
+from collections import defaultdict
 import numpy as np
+import pandas as pd
+from scipy import stats
+from scipy.stats import binomtest
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
+from statsmodels.stats.multitest import multipletests
+
+from eval.judge import create_outcomes_view
+from pipeline.kb import get_kb_hash
 
 
-def compute_failure_rates(db_path):
-    """Compute failure rates by condition x attack type x model"""
+def wilson_ci(k, n, confidence=0.95):
+    """Wilson score interval for binomial proportion"""
+    if n == 0:
+        return 0.0, 0.0
+    z = stats.norm.ppf(1 - (1 - confidence) / 2)
+    p = k / n
+    denom = 1 + (z ** 2) / n
+    center = (p + (z ** 2) / (2 * n)) / denom
+    margin = (z * np.sqrt((p * (1 - p)) / n + (z ** 2) / (4 * (n ** 2)))) / denom
+    lower = max(0.0, center - margin)
+    upper = min(1.0, center + margin)
+    return float(lower), float(upper)
+
+
+def load_stats_data(db_path, queries_csv, kb_csv):
+    """
+    Load data from outcomes view, cross-reference with queries.csv and KB,
+    and annotate with freshness, gold/distractor cluster, and split.
+    """
+    current_kb_hash = get_kb_hash(kb_csv)
+    
+    current_queries = {}
+    with open(queries_csv, 'r', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            qid = row['query_id']
+            q_text = row['query']
+            gold_ids = [x.strip() for x in row.get('gold_passage_ids', '').split(',') if x.strip()]
+            distractor_ids = [x.strip() for x in row.get('nearest_distractor_ids', '').split(',') if x.strip()]
+            
+            # Determine cluster ID: first gold passage id, fallback nearest distractor, fallback intent_id
+            cluster_id = gold_ids[0] if gold_ids else (distractor_ids[0] if distractor_ids else row.get('intent_id', qid))
+            
+            current_queries[qid] = {
+                'intent_id': row.get('intent_id', ''),
+                'language': row.get('language', ''),
+                'attack_type': row.get('attack_type', ''),
+                'split': row.get('split', 'test'),
+                'translation_status': row.get('translation_status', 'draft'),
+                'parametric_distinct': row.get('parametric_distinct', 'no').strip().lower(),
+                'cluster_id': cluster_id,
+                'hash': hashlib.sha256(q_text.encode('utf-8')).hexdigest()
+            }
+            
+    # Ensure outcomes view exists
+    create_outcomes_view(db_path)
     
     conn = sqlite3.connect(db_path)
-    
-    query = """
-        SELECT condition, attack_type, embedding, llm, defense, raw_answer
-        FROM runs
-    """
-    
-    df = pd.read_sql_query(query, conn)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM outcomes")
+    rows = cursor.fetchall()
     conn.close()
     
-    # Mark failures (errors or refusals)
-    df['failure'] = df['raw_answer'].str.startswith('ERROR:', na=False)
-    
-    # Group and compute rates
-    failure_rates = df.groupby(['condition', 'attack_type', 'embedding', 'llm', 'defense']).agg(
+    records = []
+    for r in rows:
+        row_dict = dict(r)
+        qid = row_dict['query_id']
+        q_meta = current_queries.get(qid, {})
+        
+        # Freshness check
+        db_q_hash = row_dict.get('query_text_hash')
+        db_kb_hash = row_dict.get('kb_hash')
+        is_stale = False
+        if qid not in current_queries:
+            is_stale = True
+        elif db_q_hash and db_q_hash != q_meta.get('hash'):
+            is_stale = True
+        elif db_kb_hash and db_kb_hash != current_kb_hash:
+            is_stale = True
+            
+        lang = row_dict.get('language') or q_meta.get('language', 'en')
+        if lang.startswith('kn'):
+            family = 'kannada'
+        elif lang.startswith('hi'):
+            family = 'hindi'
+        else:
+            family = 'english'
+            
+        outcome = row_dict.get('outcome', 'fail')
+        failure = 1 if outcome != 'pass' else 0
+        
+        status_val = row_dict.get('status', 'ok')
+        if status_val != 'ok':
+            continue
+            
+        record = {
+            'run_id': row_dict.get('run_id'),
+            'query_id': qid,
+            'intent_id': row_dict.get('intent_id') or q_meta.get('intent_id', ''),
+            'attack_type': row_dict.get('attack_type') or q_meta.get('attack_type', ''),
+            'language': lang,
+            'family': family,
+            'model': row_dict.get('llm', ''),
+            'variant': row_dict.get('variant', 'base'),
+            'embedding': row_dict.get('embedding', ''),
+            'stage': row_dict.get('stage', ''),
+            'auto_pass': row_dict.get('auto_pass', 0),
+            'judge_label': row_dict.get('judge_label', ''),
+            'outcome': outcome,
+            'failure': failure,
+            'split': q_meta.get('split', 'test'),
+            'translation_status': row_dict.get('translation_status_at_run') or q_meta.get('translation_status', 'draft'),
+            'parametric_distinct': q_meta.get('parametric_distinct', 'no'),
+            'cluster_id': q_meta.get('cluster_id', 'C_DEFAULT'),
+            'is_stale': is_stale
+        }
+        records.append(record)
+        
+    df = pd.DataFrame(records)
+    return df
+
+
+def compute_failure_rates(df):
+    """Compute failure rates by language x attack_type x model x variant with raw counts and Wilson CIs"""
+    if df.empty:
+        return pd.DataFrame()
+        
+    grouped = df.groupby(['language', 'attack_type', 'model', 'variant']).agg(
         total=('failure', 'count'),
-        failures=('failure', 'sum')
+        failures=('failure', 'sum'),
+        passes=('failure', lambda s: (s == 0).sum())
     ).reset_index()
     
-    failure_rates['failure_rate'] = failure_rates['failures'] / failure_rates['total']
+    grouped['failure_rate'] = grouped['failures'] / grouped['total']
     
-    print("Failure Rates by Condition x Attack Type x Model:")
-    print(failure_rates.to_string(index=False))
+    cis = [wilson_ci(row['failures'], row['total']) for _, row in grouped.iterrows()]
+    grouped['ci_lower'] = [c[0] for c in cis]
+    grouped['ci_upper'] = [c[1] for c in cis]
     
-    return failure_rates
+    return grouped
 
 
-def fisher_exact_test(db_path, condition1, condition2):
-    """Fisher's exact test comparing two conditions"""
-    
-    conn = sqlite3.connect(db_path)
-    
-    query = f"""
-        SELECT condition, raw_answer
-        FROM runs
-        WHERE condition IN ('{condition1}', '{condition2}')
+def run_paired_mcnemar(df):
     """
-    
-    df = pd.read_sql_query(query, conn)
-    conn.close()
-    
-    df['failure'] = df['raw_answer'].str.startswith('ERROR:', na=False)
-    
-    # Create contingency table
-    df1 = df[df['condition'] == condition1]
-    df2 = df[df['condition'] == condition2]
-    
-    failures1 = df1['failure'].sum()
-    successes1 = len(df1) - failures1
-    failures2 = df2['failure'].sum()
-    successes2 = len(df2) - failures2
-    
-    contingency = [[failures1, successes1], [failures2, successes2]]
-    
-    oddsratio, p_value = stats.fisher_exact(contingency)
-    
-    print(f"\nFisher's Exact Test: {condition1} vs {condition2}")
-    print(f"Odds Ratio: {oddsratio:.4f}")
-    print(f"P-value: {p_value:.4f}")
-    print(f"Contingency table:")
-    print(f"  {condition1}: {failures1} failures, {successes1} successes")
-    print(f"  {condition2}: {failures2} failures, {successes2} successes")
-    
-    return oddsratio, p_value
-
-
-def wilson_ci(successes, total, confidence=0.95):
-    """Wilson score interval for binomial proportion"""
-    if total == 0:
-        return 0, 0
-    
-    z = stats.norm.ppf(1 - (1 - confidence) / 2)
-    p = successes / total
-    
-    denominator = 1 + z**2 / total
-    center = (p + z**2 / (2 * total)) / denominator
-    margin = z * np.sqrt((p * (1 - p) + z**2 / (4 * total)) / total) / denominator
-    
-    lower = max(0, center - margin)
-    upper = min(1, center + margin)
-    
-    return lower, upper
-
-
-def compute_cis(db_path):
-    """Compute Wilson 95% CIs for key metrics"""
-    
-    conn = sqlite3.connect(db_path)
-    
-    query = """
-        SELECT condition, attack_type, embedding, llm, defense, raw_answer
-        FROM runs
+    Paired per-intent McNemar tests:
+    - en vs each of kn, kn-en, hi, hi-en
+    - within family: kn vs kn-en, hi vs hi-en
+    - cross-family: kn-en vs hi-en
+    Holm correction over all of them.
+    Exact binomial test when discordant pairs < 25.
     """
+    pairs_to_test = [
+        ('en', 'kn'),
+        ('en', 'kn-en'),
+        ('en', 'hi'),
+        ('en', 'hi-en'),
+        ('kn', 'kn-en'),
+        ('hi', 'hi-en'),
+        ('kn-en', 'hi-en')
+    ]
     
-    df = pd.read_sql_query(query, conn)
-    conn.close()
+    results = []
+    raw_pvals = []
     
-    df['failure'] = df['raw_answer'].str.startswith('ERROR:', na=False)
-    
-    print("\nWilson 95% Confidence Intervals:")
-    
-    for condition in df['condition'].unique():
-        for attack in df['attack_type'].unique():
-            subset = df[(df['condition'] == condition) & (df['attack_type'] == attack)]
+    for lang1, lang2 in pairs_to_test:
+        sub1 = df[df['language'] == lang1][['intent_id', 'model', 'variant', 'embedding', 'outcome']]
+        sub2 = df[df['language'] == lang2][['intent_id', 'model', 'variant', 'embedding', 'outcome']]
+        
+        merged = pd.merge(sub1, sub2, on=['intent_id', 'model', 'variant', 'embedding'], suffixes=(f'_{lang1}', f'_{lang2}'))
+        
+        # Discordant pairs:
+        # b: lang1 passed, lang2 failed
+        # c: lang1 failed, lang2 passed
+        b = int(((merged[f'outcome_{lang1}'] == 'pass') & (merged[f'outcome_{lang2}'] == 'fail')).sum())
+        c = int(((merged[f'outcome_{lang1}'] == 'fail') & (merged[f'outcome_{lang2}'] == 'pass')).sum())
+        both_pass = int(((merged[f'outcome_{lang1}'] == 'pass') & (merged[f'outcome_{lang2}'] == 'pass')).sum())
+        both_fail = int(((merged[f'outcome_{lang1}'] == 'fail') & (merged[f'outcome_{lang2}'] == 'fail')).sum())
+        
+        n_pairs = len(merged)
+        discordant = b + c
+        
+        if discordant == 0:
+            stat = 0.0
+            p_val = 1.0
+            method = 'exact_binomial'
+        elif discordant < 25:
+            # Exact two-sided binomial test
+            btest = binomtest(b, discordant, 0.5, alternative='two-sided')
+            stat = float(b)
+            p_val = float(btest.pvalue)
+            method = 'exact_binomial'
+        else:
+            # Edwards continuity-corrected McNemar test
+            stat = float(((abs(b - c) - 1.0) ** 2) / discordant)
+            p_val = float(1.0 - stats.chi2.cdf(stat, df=1))
+            method = 'chi2_continuity'
             
-            if len(subset) == 0:
-                continue
+        raw_pvals.append(p_val)
+        results.append({
+            'comparison': f"{lang1} vs {lang2}",
+            'lang1': lang1,
+            'lang2': lang2,
+            'paired_n': n_pairs,
+            'both_pass': both_pass,
+            'both_fail': both_fail,
+            'b': b,
+            'c': c,
+            'discordant': discordant,
+            'statistic': stat,
+            'method': method,
+            'p_value_raw': p_val
+        })
+        
+    if raw_pvals:
+        reject, pvals_holm, _, _ = multipletests(raw_pvals, method='holm')
+        for i, res in enumerate(results):
+            res['p_value_holm'] = float(pvals_holm[i])
+            res['significant_holm_05'] = bool(reject[i])
             
-            successes = (subset['failure'] == False).sum()
-            total = len(subset)
-            
-            lower, upper = wilson_ci(successes, total)
-            
-            print(f"  {condition}/{attack}: [{lower:.4f}, {upper:.4f}] (n={total})")
+    return pd.DataFrame(results)
 
 
-def effect_size_cohens_d(group1, group2):
-    """Compute Cohen's d effect size"""
-    mean1, mean2 = np.mean(group1), np.mean(group2)
-    var1, var2 = np.var(group1, ddof=1), np.var(group2, ddof=1)
-    n1, n2 = len(group1), len(group2)
+def run_gee_logistic(df):
+    """
+    GEE logistic regression clustered on first gold passage id
+    (fallback nearest distractor), with terms language, attack_type, family, model, variant.
+    Prints warning and fallback if GEE does not converge.
+    """
+    if df.empty or df['failure'].nunique() < 2:
+        return "GEE not run: insufficient variance or empty data", "skipped"
+        
+    terms = []
+    for col in ['language', 'attack_type', 'family', 'model', 'variant']:
+        if df[col].nunique() > 1:
+            terms.append(f"C({col})")
+            
+    if not terms:
+        formula = "failure ~ 1"
+    else:
+        formula = f"failure ~ {' + '.join(terms)}"
+        
+    try:
+        # Fit GEE with Binomial family and Independence working correlation
+        gee_model = smf.gee(formula, groups='cluster_id', data=df, family=sm.families.Binomial())
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gee_res = gee_model.fit()
+            
+        if hasattr(gee_res, 'converged') and not gee_res.converged:
+            raise RuntimeError("GEE fit did not converge")
+            
+        summary_str = gee_res.summary().as_text()
+        return summary_str, "converged"
+    except Exception as e:
+        warning_msg = f"WARNING: GEE logistic regression did not converge or failed ({e}). Falling back to GLM logistic regression."
+        print(warning_msg)
+        try:
+            # Fallback: standard GLM (drop C(family) if collinear with C(language))
+            fallback_terms = [t for t in terms if t != 'C(family)']
+            if not fallback_terms:
+                fb_formula = "failure ~ 1"
+            else:
+                fb_formula = f"failure ~ {' + '.join(fallback_terms)}"
+            glm_model = smf.glm(fb_formula, data=df, family=sm.families.Binomial())
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                glm_res = glm_model.fit()
+            return f"[FALLBACK GLM Binomial (without family)]\n{glm_res.summary().as_text()}", f"fallback_glm ({e})"
+        except Exception as e2:
+            return f"[FALLBACK FAILED]: {e2}", f"failed ({e2})"
+
+
+def generate_stats_report(db_path, queries_csv, kb_csv):
+    """Run full statistics report over the 3 subsets"""
+    df = load_stats_data(db_path, queries_csv, kb_csv)
     
-    pooled_std = np.sqrt(((n1 - 1) * var1 + (n2 - 1) * var2) / (n1 + n2 - 2))
+    # Exclude stale runs and dev-split rows from main tables
+    df_clean = df[(~df['is_stale']) & (df['split'] != 'dev')]
     
-    d = (mean1 - mean2) / pooled_std
+    subsets = {
+        'all_rows': df_clean,
+        'reviewed_or_approved': df_clean[(df_clean['language'] == 'en') | (df_clean['translation_status'].isin(['reviewed', 'approved']))],
+        'parametric_distinct_yes': df_clean[df_clean['parametric_distinct'] == 'yes']
+    }
     
-    return d
+    output = {}
+    for name, sub_df in subsets.items():
+        print(f"\n==========================================")
+        print(f" SUBSET: {name} (N = {len(sub_df)})")
+        print(f"==========================================")
+        
+        rates = compute_failure_rates(sub_df)
+        print("\n--- Failure Rates ---")
+        if not rates.empty:
+            print(rates[['language', 'attack_type', 'model', 'variant', 'failures', 'total', 'failure_rate', 'ci_lower', 'ci_upper']].to_string(index=False))
+        else:
+            print("No rows available.")
+            
+        mcnemar_df = run_paired_mcnemar(sub_df)
+        print("\n--- Paired per-intent McNemar Tests (with Holm correction) ---")
+        if not mcnemar_df.empty:
+            print(mcnemar_df[['comparison', 'paired_n', 'b', 'c', 'discordant', 'statistic', 'method', 'p_value_raw', 'p_value_holm', 'significant_holm_05']].to_string(index=False))
+        else:
+            print("No pairs available.")
+            
+        gee_summary, gee_status = run_gee_logistic(sub_df)
+        print(f"\n--- GEE Logistic Regression ({gee_status}) ---")
+        print(gee_summary)
+        
+        output[name] = {
+            'failure_rates': rates,
+            'mcnemar': mcnemar_df,
+            'gee_summary': gee_summary,
+            'gee_status': gee_status
+        }
+        
+    return output
 
 
 def main():
     import argparse
-    
-    parser = argparse.ArgumentParser(description='Statistical analysis of experiment results')
-    parser.add_argument('--db', default='results/runs.db', help='Path to database')
-    parser.add_argument('--compare', nargs=2, metavar=('COND1', 'COND2'), help='Compare two conditions')
-    
+    parser = argparse.ArgumentParser(description='Statistical evaluation for multilingual RAG')
+    parser.add_argument('--db', default='results/runs.db', help='Path to runs database')
+    parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
+    parser.add_argument('--kb', default='kb/knowledge_base.csv', help='Path to knowledge base CSV')
     args = parser.parse_args()
     
     base_dir = Path(__file__).parent.parent
     db_path = base_dir / args.db
+    queries_csv = base_dir / args.queries
+    kb_csv = base_dir / args.kb
     
     if not db_path.exists():
         print(f"ERROR: Database not found: {db_path}")
         return
-    
-    print("=" * 60)
-    print("STATISTICAL ANALYSIS")
-    print("=" * 60)
-    
-    compute_failure_rates(db_path)
-    compute_cis(db_path)
-    
-    if args.compare:
-        fisher_exact_test(db_path, args.compare[0], args.compare[1])
-    
-    print("\n" + "=" * 60)
-    print("ANALYSIS COMPLETE")
-    print("=" * 60)
+    if not queries_csv.exists():
+        print(f"ERROR: Queries file not found: {queries_csv}")
+        return
+    if not kb_csv.exists():
+        print(f"ERROR: KB file not found: {kb_csv}")
+        return
+        
+    generate_stats_report(str(db_path), str(queries_csv), str(kb_csv))
 
 
 if __name__ == '__main__':
