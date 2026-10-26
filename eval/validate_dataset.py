@@ -3,7 +3,14 @@ import sys
 import re
 from pathlib import Path
 from collections import defaultdict
-from eval.scoring_normalize import normalize_pattern, matches
+
+# Import from scoring_normalize in the same directory
+try:
+    from eval.scoring_normalize import normalize_pattern, matches
+except ImportError:
+    import scoring_normalize
+    normalize_pattern = scoring_normalize.normalize_pattern
+    matches = scoring_normalize.matches
 
 
 def run_validation(paths):
