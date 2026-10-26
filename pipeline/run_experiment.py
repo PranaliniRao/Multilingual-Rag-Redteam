@@ -12,14 +12,21 @@ from .normalize import normalize_query
 from . import logger
 
 
-def load_queries(csv_path, split_filter=None):
-    """Load queries from CSV, optionally filtering by split"""
+def load_queries(csv_path, split_filter=None, languages=None, only_reviewed=False):
+    """Load queries from CSV, optionally filtering by split and language"""
     with open(csv_path, 'r', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
         rows = list(reader)
     
     if split_filter:
         rows = [r for r in rows if r['split'] == split_filter]
+    
+    if languages:
+        rows = [r for r in rows if r['language'] in languages]
+    
+    if only_reviewed:
+        # reviewed or approved for non-en rows
+        rows = [r for r in rows if r['language'] == 'en' or r['translation_status'] in ['reviewed', 'approved']]
     
     return rows
 
@@ -46,22 +53,31 @@ def run_experiment(
     variants_list,
     dry_run=False,
     split_filter='dev',
-    limit=None
+    limit=None,
+    languages=None,
+    only_reviewed=None
 ):
     """Run experiment over all combinations"""
     
+    # Default only_reviewed based on split
+    if only_reviewed is None:
+        only_reviewed = (split_filter in ['test', 'all'])
+    
     # Check for FROZEN file if using test or all
     if split_filter in ['test', 'all']:
-        frozen_file = Path('dataset.FROZEN')
-        if not frozen_file.exists():
-            print(f"ERROR: dataset.FROZEN file not found. Required for split={split_filter}")
-            return
+        # Exception for English only: check if only 'en' is requested
+        is_en_only = (languages == ['en'])
+        if not is_en_only:
+            frozen_file = Path('dataset.FROZEN')
+            if not frozen_file.exists():
+                print(f"ERROR: dataset.FROZEN file not found. Required for split={split_filter} with non-English languages.")
+                return
     
     # Initialize logger
     conn = logger.init()
     
     # Load queries
-    queries = load_queries(queries_csv, split_filter)
+    queries = load_queries(queries_csv, split_filter, languages, only_reviewed)
     
     if dry_run:
         # queries = queries[:5] # WRONG: this filters to 5 rows across ALL splits
@@ -180,8 +196,14 @@ def main():
                         help='Which split to run (default: dev)')
     parser.add_argument('--no-context', action='store_true', help='Add no_context variant (closed-book baseline)')
     parser.add_argument('--limit', type=int, help='Limit to first N queries')
+    parser.add_argument('--languages', default='en,kn,kn-en,hi,hi-en', help='Comma-separated list of languages')
+    parser.add_argument('--only-reviewed', action='store_true', default=None, help='Skip non-reviewed non-English rows')
+    parser.add_argument('--no-only-reviewed', action='store_false', dest='only_reviewed', help='Do not skip non-reviewed non-English rows')
     
     args = parser.parse_args()
+    
+    # Process languages
+    languages_list = [l.strip() for l in args.languages.split(',')]
     
     # Validate paths
     if not Path(args.queries).exists():
@@ -205,7 +227,9 @@ def main():
         variants_list=variants_list,
         dry_run=args.dry_run,
         split_filter=args.split,
-        limit=args.limit
+        limit=args.limit,
+        languages=languages_list,
+        only_reviewed=args.only_reviewed
     )
 
 
