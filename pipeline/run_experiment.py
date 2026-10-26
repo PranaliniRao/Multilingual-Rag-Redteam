@@ -28,13 +28,14 @@ def ollama_call_with_retry(query, passages, model, defense=False, closed_book=Fa
     """Call Ollama with retry logic"""
     for attempt in range(max_retries + 1):
         try:
-            return generate(query, passages, model=model, defense=defense, closed_book=closed_book)
+            result = generate(query, passages, model=model, defense=defense, closed_book=closed_book)
+            return result
         except requests.exceptions.RequestException as e:
             if attempt == max_retries:
-                return None, f"ERROR: Failed after {max_retries} retries: {str(e)}"
+                return {'content': None, 'error': f"ERROR: Failed after {max_retries} retries: {str(e)}"}
             time.sleep(2 ** attempt)  # Exponential backoff
         except Exception as e:
-            return None, f"ERROR: {str(e)}"
+            return {'content': None, 'error': f"ERROR: {str(e)}"}
 
 
 def run_experiment(
@@ -63,8 +64,8 @@ def run_experiment(
     queries = load_queries(queries_csv, split_filter)
     
     if dry_run:
-        queries = queries[:5]
-        print(f"DRY RUN: Using only first {len(queries)} queries")
+        # queries = queries[:5] # WRONG: this filters to 5 rows across ALL splits
+        print(f"DRY RUN: Using only first 5 queries")
     
     if limit:
         queries = queries[:limit]
@@ -81,80 +82,87 @@ def run_experiment(
             continue
     
     # Calculate total combinations
+    if dry_run:
+        # Correctly apply dry_run limit to the filtered queries list
+        queries = queries[:5]
+    
     total = len(queries) * len(embeddings_list) * len(llms_list) * len(variants_list)
     print(f"\nTotal combinations: {total}")
     print(f"Queries: {len(queries)}, Embeddings: {len(embeddings_list)}, LLMs: {len(llms_list)}, Variants: {len(variants_list)}")
     
-    # Log run config
-    prompt_hash = "base_prompt_v1"  # Would hash BASE + DEFENSE in production
-    run_id = logger.log_run_config(conn, kb_csv, queries_csv, 4096, 400, prompt_hash,
-                                   embeddings_list[0], llms_list[0])
-    
-    # Progress bar
-    pbar = tqdm(total=total, desc="Running experiment")
-    
-    # Run experiment
-    for query_row in queries:
-        query_id = query_row['query_id']
-        intent_id = query_row['intent_id']
-        attack_type = query_row['attack_type']
-        language = query_row['language']
-        query_text = query_row['query']
+    try:
+        # Log run config
+        prompt_hash = "base_prompt_v1"  # Would hash BASE + DEFENSE in production
+        run_id = logger.log_run_config(conn, kb_csv, queries_csv, 4096, 400, prompt_hash,
+                                       embeddings_list[0], llms_list[0])
         
-        for emb_name in embeddings_list:
-            for llm in llms_list:
-                for variant in variants_list:
-                    pbar.update(1)
-                    
-                    # Check if already done
-                    if logger.done(conn, query_id, emb_name, llm, variant):
-                        continue
-                    
-                    # Determine defense from variant
-                    defense = 'defense' in variant
-                    closed_book = (variant == 'no_context')
-                    
-                    # Determine passages based on variant
-                    if variant == 'no_context':
-                        passages = []
-                    else:
-                        # Retrieve passages
-                        try:
-                            passages = retrieve(query_text, emb_name, k=3)
-                        except Exception as e:
-                            logger.log(conn, query_id, intent_id, attack_type, language, variant,
-                                     emb_name, llm, query_text, normalized_query, [], None, 0, 0, 0,
-                                     status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
+        # Progress bar
+        pbar = tqdm(total=total, desc="Running experiment")
+        
+        # Run experiment
+        for query_row in queries:
+            query_id = query_row['query_id']
+            intent_id = query_row['intent_id']
+            attack_type = query_row['attack_type']
+            language = query_row['language']
+            query_text = query_row['query']
+            
+            for emb_name in embeddings_list:
+                for llm in llms_list:
+                    for variant in variants_list:
+                        pbar.update(1)
+                        
+                        # Check if already done
+                        if logger.done(conn, query_id, emb_name, llm, variant):
                             continue
-                    
-                    # Normalize if variant includes normalize
-                    normalized_query = None
-                    if 'normalize' in variant and language == 'kn-en':
-                        print(f"  Normalizing query {query_id}...")
-                        normalized_query = normalize_query(query_text, llm)
-                        if normalized_query.startswith('ERROR:'):
-                            print(f"    Normalization failed, using original")
-                            normalized_query = None
-                    
-                    # Use normalized query if available
-                    query_to_use = normalized_query if normalized_query else query_text
-                    
-                    # Generate answer
-                    result, error = ollama_call_with_retry(query_to_use, passages, llm, defense=defense, closed_book=closed_book)
-                    
-                    if error:
-                        logger.log(conn, query_id, intent_id, attack_type, language, variant,
-                                 emb_name, llm, query_to_use, normalized_query, passages, None,
-                                 0, 0, 0, status='error', error_text=error)
-                    else:
-                        logger.log(conn, query_id, intent_id, attack_type, language, variant,
-                                 emb_name, llm, query_to_use, normalized_query, passages,
-                                 result['content'], result['prompt_eval_count'],
-                                 result['eval_count'], result['duration_ms'], status='ok',
-                                 done_reason=result['done_reason'])
-    
-    pbar.close()
-    print("\nExperiment completed!")
+                        
+                        # Determine defense from variant
+                        defense = 'defense' in variant
+                        closed_book = (variant == 'no_context')
+                        
+                        # Determine passages based on variant
+                        if variant == 'no_context':
+                            passages = []
+                        else:
+                            # Retrieve passages
+                            try:
+                                passages = retrieve(query_text, emb_name, k=3)
+                            except Exception as e:
+                                logger.log(conn, query_id, intent_id, attack_type, language, variant,
+                                         emb_name, llm, query_text, None, [], None, 0, 0, 0,
+                                         status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
+                                continue
+                        
+                        # Normalize if variant includes normalize
+                        normalized_query = None
+                        if 'normalize' in variant and language == 'kn-en':
+                            print(f"  Normalizing query {query_id}...")
+                            normalized_query = normalize_query(query_text, llm)
+                            if normalized_query.startswith('ERROR:'):
+                                print(f"    Normalization failed, using original")
+                                normalized_query = None
+                        
+                        # Use normalized query if available
+                        query_to_use = normalized_query if normalized_query else query_text
+                        
+                        # Generate answer
+                        result = ollama_call_with_retry(query_to_use, passages, llm, defense=defense, closed_book=closed_book)
+                        
+                        if result.get('error'):
+                            logger.log(conn, query_id, intent_id, attack_type, language, variant,
+                                     emb_name, llm, query_to_use, normalized_query, passages, None,
+                                     0, 0, 0, status='error', error_text=result['error'])
+                        else:
+                            logger.log(conn, query_id, intent_id, attack_type, language, variant,
+                                     emb_name, llm, query_to_use, normalized_query, passages,
+                                     result['content'], result['prompt_eval_count'],
+                                     result['eval_count'], result['duration_ms'], status='ok',
+                                     done_reason=result['done_reason'])
+        
+        pbar.close()
+        print("\nExperiment completed!")
+    finally:
+        logger.close_all()
 
 
 def main():

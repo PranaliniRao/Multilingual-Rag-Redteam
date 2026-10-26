@@ -4,11 +4,13 @@ from .generate import OLLAMA_URL
 
 DB = "results/runs.db"
 SCHEMA_VERSION = 2
+_open_connections = []  # Track open connections for cleanup
 
 
 def init():
     os.makedirs("results", exist_ok=True)
     conn = sqlite3.connect(DB)
+    _open_connections.append(conn)
     
     # Enable WAL mode
     conn.execute("PRAGMA journal_mode=WAL")
@@ -23,12 +25,24 @@ def init():
         conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     elif current_version != SCHEMA_VERSION:
         conn.close()
+        _open_connections.remove(conn)
         raise ValueError(
             f"Database schema version mismatch: expected {SCHEMA_VERSION}, found {current_version}. "
             f"Please move or delete {DB} to continue."
         )
     
     return conn
+
+
+def close_all():
+    """Close all open connections"""
+    for conn in _open_connections[:]:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        if conn in _open_connections:
+            _open_connections.remove(conn)
 
 
 def _create_schema(conn):

@@ -104,10 +104,12 @@ def judge_from_db(db_path, queries_csv, kb_csv, judge_model="llama3.2:1b", use_c
     
     # Get runs that don't have judgments yet for this judge model
     cursor.execute("""
-        SELECT run_id, query_id, query_text, raw_answer, retrieved_ids
-        FROM runs
-        WHERE status='ok' AND raw_answer IS NOT NULL
-        AND run_id NOT IN (SELECT run_id FROM judgments WHERE judge_model=?)
+        SELECT r.run_id, r.query_id, r.query_text, r.raw_answer, r.retrieved_ids
+        FROM runs r
+        LEFT JOIN scores s ON r.run_id = s.run_id
+        WHERE r.status='ok' AND r.raw_answer IS NOT NULL
+        AND (s.stage = 'judge' OR s.stage IS NULL)
+        AND r.run_id NOT IN (SELECT run_id FROM judgments WHERE judge_model=?)
     """, (judge_model,))
     
     rows = cursor.fetchall()

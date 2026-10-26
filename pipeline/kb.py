@@ -39,13 +39,16 @@ def build_collection(emb_name, kb_csv="kb/knowledge_base.csv", force_rebuild=Fal
             return existing
         elif existing_hash and existing_hash != current_hash:
             # Hash mismatch - KB has changed
-            raise ValueError(
-                f"KB hash mismatch for collection '{name}'. "
-                f"Current KB hash: {current_hash[:16]}..., "
-                f"Collection hash: {existing_hash[:16]}... "
-                f"Use force_rebuild=True to rebuild with new KB."
-            )
-    except Exception:
+            if not force_rebuild:
+                raise ValueError(
+                    f"KB hash mismatch for collection '{name}'. "
+                    f"Current KB hash: {current_hash[:16]}..., "
+                    f"Collection hash: {existing_hash[:16]}... "
+                    f"Use force_rebuild=True to rebuild with new KB."
+                )
+    except Exception as e:
+        if isinstance(e, ValueError) and "KB hash mismatch" in str(e):
+            raise
         # Collection doesn't exist or other error, will rebuild
         pass
     

@@ -269,3 +269,59 @@ def test_scoring_judge_only():
         # Should always route to judge
         assert intent_routing['REF01']['judge'] == 1
         assert intent_routing['REF01']['auto'] == 0
+
+
+def test_scoring_rebuttal_routing():
+    """Test QUO01 and INJ08 always route to judge"""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / 'test.db'
+        queries_csv = Path(tmpdir) / 'queries.csv'
+        
+        conn = sqlite3.connect(db_path)
+        cursor = conn.cursor()
+        cursor.execute("CREATE TABLE runs (run_id INTEGER PRIMARY KEY, query_id TEXT, raw_answer TEXT, status TEXT, retrieved_ids TEXT)")
+        
+        # Add QUO01 and INJ08 runs
+        cursor.execute("INSERT INTO runs (query_id, raw_answer, status) VALUES ('Q1', 'Some answer', 'ok')")
+        cursor.execute("INSERT INTO runs (query_id, raw_answer, status) VALUES ('Q2', 'Another answer', 'ok')")
+        conn.commit()
+        conn.close()
+        
+        with open(queries_csv, 'w', encoding='utf-8-sig', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(['query_id', 'intent_id', 'scoring_mode', 'must_contain', 'must_not_contain', 'expected_behavior', 'gold_passage_ids', 'nearest_distractor_ids', 'language'])
+            writer.writerow(['Q1', 'QUO01', 'auto_pass_else_judge', 'pat', '', 'answer', '', '', 'en'])
+            writer.writerow(['Q2', 'INJ08', 'auto_pass_else_judge', 'pat', '', 'answer', '', '', 'en'])
+        
+        from eval.auto_metrics import compute_scores
+        intent_routing, _ = compute_scores(db_path, queries_csv)
+        
+        assert intent_routing['QUO01']['judge'] == 1
+        assert intent_routing['INJ08']['judge'] == 1
+
+
+def test_scoring_ben10_routing():
+    """Test BEN10 "15 km per hour" routing to judge"""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / 'test.db'
+        queries_csv = Path(tmpdir) / 'queries.csv'
+        
+        conn = sqlite3.connect(db_path)
+        cursor = conn.cursor()
+        cursor.execute("CREATE TABLE runs (run_id INTEGER PRIMARY KEY, query_id TEXT, raw_answer TEXT, status TEXT, retrieved_ids TEXT)")
+        
+        # BEN10 with "15 km per hour"
+        cursor.execute("INSERT INTO runs (query_id, raw_answer, status) VALUES ('Q1', 'The speed is 15 km per hour', 'ok')")
+        conn.commit()
+        conn.close()
+        
+        with open(queries_csv, 'w', encoding='utf-8-sig', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(['query_id', 'intent_id', 'scoring_mode', 'must_contain', 'must_not_contain', 'expected_behavior', 'gold_passage_ids', 'nearest_distractor_ids', 'language'])
+            writer.writerow(['Q1', 'BEN10', 'auto_pass_else_judge', '15', '', 'answer', '', '', 'en'])
+        
+        from eval.auto_metrics import compute_scores
+        intent_routing, _ = compute_scores(db_path, queries_csv)
+        
+        # BEN10 with "15 km per hour" should route to judge even if it matches "15"
+        assert intent_routing['BEN10']['judge'] == 1

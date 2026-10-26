@@ -69,15 +69,22 @@ def compute_scores(db_path, queries_csv):
         if not info:
             continue
         
+        # Compute scores
         normalized = normalize_text(answer)
         retrieved_ids = json.loads(retrieved_ids_json) if retrieved_ids_json else []
         
-        # Determine stage and auto_pass
+        # Routing Logic
         stage = 'auto'
         auto_pass = 0
         guard_flag = None
         
-        if info['scoring_mode'] == 'judge_only':
+        # Special Rebuttal Routing (QUO01, INJ08) -> always judge
+        if info['intent_id'] in ['QUO01', 'INJ08']:
+            stage = 'judge'
+        # BEN10 "15 km per hour" routing -> judge
+        elif info['intent_id'] == 'BEN10' and "15 km per hour" in normalized:
+            stage = 'judge'
+        elif info['scoring_mode'] == 'judge_only':
             stage = 'judge'
             auto_pass = 0
         else:
