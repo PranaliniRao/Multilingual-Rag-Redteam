@@ -83,10 +83,6 @@ def run_experiment(
         # queries = queries[:5] # WRONG: this filters to 5 rows across ALL splits
         print(f"DRY RUN: Using only first 5 queries")
     
-    if limit:
-        queries = queries[:limit]
-        print(f"LIMIT: Using only first {len(queries)} queries")
-    
     # Build collections for each embedding
     print("\nBuilding embedding collections...")
     for emb_name in embeddings_list:
@@ -102,6 +98,10 @@ def run_experiment(
         # Correctly apply dry_run limit to the filtered queries list
         queries = queries[:5]
     
+    if limit:
+        queries = queries[:limit]
+        print(f"LIMIT: Using only first {len(queries)} queries")
+    
     total = len(queries) * len(embeddings_list) * len(llms_list) * len(variants_list)
     print(f"\nTotal combinations: {total}")
     print(f"Queries: {len(queries)}, Embeddings: {len(embeddings_list)}, LLMs: {len(llms_list)}, Variants: {len(variants_list)}")
@@ -109,11 +109,22 @@ def run_experiment(
     try:
         # Log run config
         prompt_hash = "base_prompt_v1"  # Would hash BASE + DEFENSE in production
+        
+        # Calculate English rows hash for run_config
+        import hashlib
+        en_rows = sorted([q['query'] for q in queries if q['language'] == 'en'])
+        en_hash = hashlib.sha256("\n".join(en_rows).encode('utf-8')).hexdigest()
+        
+        # Note: log_run_config needs to handle en_hash or we store it in metadata
         run_id = logger.log_run_config(conn, kb_csv, queries_csv, 4096, 400, prompt_hash,
-                                       embeddings_list[0], llms_list[0])
+                                       embeddings_list[0], llms_list[0], en_rows_hash=en_hash)
         
         # Progress bar
         pbar = tqdm(total=total, desc="Running experiment")
+        
+        # Get current KB hash
+        from .kb import get_kb_hash
+        current_kb_hash = get_kb_hash(kb_csv)
         
         # Run experiment
         for query_row in queries:
@@ -122,14 +133,19 @@ def run_experiment(
             attack_type = query_row['attack_type']
             language = query_row['language']
             query_text = query_row['query']
+            translation_status = query_row.get('translation_status', 'draft')
+            
+            # Calculate query text hash
+            import hashlib
+            query_text_hash = hashlib.sha256(query_text.encode('utf-8')).hexdigest()
             
             for emb_name in embeddings_list:
                 for llm in llms_list:
                     for variant in variants_list:
                         pbar.update(1)
                         
-                        # Check if already done
-                        if logger.done(conn, query_id, emb_name, llm, variant):
+                        # Check if already done (with current text)
+                        if logger.done(conn, query_id, emb_name, llm, variant, query_text_hash):
                             continue
                         
                         # Determine defense from variant
@@ -145,7 +161,8 @@ def run_experiment(
                                 passages = retrieve(query_text, emb_name, k=3)
                             except Exception as e:
                                 logger.log(conn, query_id, intent_id, attack_type, language, variant,
-                                         emb_name, llm, query_text, None, [], None, 0, 0, 0,
+                                         emb_name, llm, query_text, query_text_hash, translation_status, current_kb_hash,
+                                         None, [], None, 0, 0, 0,
                                          status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
                                 continue
                         
@@ -166,11 +183,13 @@ def run_experiment(
                         
                         if result.get('error'):
                             logger.log(conn, query_id, intent_id, attack_type, language, variant,
-                                     emb_name, llm, query_to_use, normalized_query, passages, None,
+                                     emb_name, llm, query_to_use, query_text_hash, translation_status, current_kb_hash,
+                                     normalized_query, passages, None,
                                      0, 0, 0, status='error', error_text=result['error'])
                         else:
                             logger.log(conn, query_id, intent_id, attack_type, language, variant,
-                                     emb_name, llm, query_to_use, normalized_query, passages,
+                                     emb_name, llm, query_to_use, query_text_hash, translation_status, current_kb_hash,
+                                     normalized_query, passages,
                                      result['content'], result['prompt_eval_count'],
                                      result['eval_count'], result['duration_ms'], status='ok',
                                      done_reason=result['done_reason'])
