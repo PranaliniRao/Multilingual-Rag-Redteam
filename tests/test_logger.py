@@ -35,7 +35,7 @@ def test_logger_init():
             # Check schema version
             cursor.execute("PRAGMA user_version")
             version = cursor.fetchone()[0]
-            assert version == 2
+            assert version == 3
             
             # Check WAL mode
             cursor.execute("PRAGMA journal_mode")
@@ -45,6 +45,8 @@ def test_logger_init():
             conn.close()
         finally:
             logger.DB = original_db
+            logger.close_all()
+            logger.close_all()
 
 
 def test_schema_version_mismatch():
@@ -87,9 +89,13 @@ def test_logger_log_and_done():
             conn = logger.init()
             
             # Log an entry
+            q_text = "test query"
+            q_hash = "hash123"
+            kb_hash = "kb123"
+            
             logger.log(
                 conn, "Q1", "BEN01", "benign", "en", "base", "e5", "llama3.2:1b",
-                "test query", None, [{"id": "P1", "text": "test", "score": 0.9}],
+                q_text, q_hash, "source", kb_hash, None, [{"id": "P1", "text": "test", "score": 0.9}],
                 "test answer", 100, 50, 200, status='ok'
             )
             
@@ -101,14 +107,18 @@ def test_logger_log_and_done():
             assert result[0] == "test answer"
             
             # Check done returns True
-            assert logger.done(conn, "Q1", "e5", "llama3.2:1b", "base")
+            assert logger.done(conn, "Q1", "e5", "llama3.2:1b", "base", q_hash)
+            
+            # Check done returns False for different query hash
+            assert not logger.done(conn, "Q1", "e5", "llama3.2:1b", "base", "wrong_hash")
             
             # Check done returns False for different query
-            assert not logger.done(conn, "Q2", "e5", "llama3.2:1b", "base")
+            assert not logger.done(conn, "Q2", "e5", "llama3.2:1b", "base", q_hash)
             
             conn.close()
         finally:
             logger.DB = original_db
+            logger.close_all()
 
 
 def test_logger_uniqueness_variants():
@@ -123,12 +133,16 @@ def test_logger_uniqueness_variants():
         try:
             conn = logger.init()
             
+            q_text = 'What is attendance?'
+            q_hash = 'hash123'
+            kb_hash = 'kb123'
+            
             # Log same query with different variants
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     'What is attendance?', None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
             
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'defense', 'e5', 'llama3.2:1b',
-                     'What is attendance?', None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
             
             # Verify both are stored
             cursor = conn.cursor()
@@ -143,6 +157,7 @@ def test_logger_uniqueness_variants():
             conn.close()
         finally:
             logger.DB = original_db
+            logger.close_all()
 
 
 def test_upsert_error_then_ok():
@@ -157,9 +172,13 @@ def test_upsert_error_then_ok():
         try:
             conn = logger.init()
             
+            q_text = 'What is attendance?'
+            q_hash = 'hash123'
+            kb_hash = 'kb123'
+            
             # Log error row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     'What is attendance?', None, [], None, 0, 0, 0, 
+                     q_text, q_hash, 'source', kb_hash, None, [], None, 0, 0, 0, 
                      status='error', error_text='Failed')
             
             # Verify error row exists
@@ -169,7 +188,7 @@ def test_upsert_error_then_ok():
             
             # Log ok row (should update via UPSERT)
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     'What is attendance?', None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
             
             # Verify only one row with status ok
             cursor.execute("SELECT COUNT(*) FROM runs WHERE query_id='Q001'")
@@ -182,6 +201,7 @@ def test_upsert_error_then_ok():
             conn.close()
         finally:
             logger.DB = original_db
+            logger.close_all()
 
 
 def test_upsert_ok_then_ok():
@@ -196,13 +216,17 @@ def test_upsert_ok_then_ok():
         try:
             conn = logger.init()
             
+            q_text = 'What is attendance?'
+            q_hash = 'hash123'
+            kb_hash = 'kb123'
+            
             # Log ok row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     'What is attendance?', None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
             
             # Try to log different ok row (should NOT update)
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     'What is attendance?', None, [], 'Different answer', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, [], 'Different answer', 100, 50, 200, status='ok')
             
             # Verify still has original answer
             cursor = conn.cursor()
@@ -212,6 +236,7 @@ def test_upsert_ok_then_ok():
             conn.close()
         finally:
             logger.DB = original_db
+            logger.close_all()
 
 
 def test_done_skips_ok_retries_error():
@@ -226,24 +251,29 @@ def test_done_skips_ok_retries_error():
         try:
             conn = logger.init()
             
+            q_text = 'What is attendance?'
+            q_hash = 'hash123'
+            kb_hash = 'kb123'
+            
             # Log an OK row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     'What is attendance?', None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
             
             # Log an ERROR row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'defense', 'e5', 'llama3.2:1b',
-                     'What is attendance?', None, [], None, 0, 0, 0, 
+                     q_text, q_hash, 'source', kb_hash, None, [], None, 0, 0, 0, 
                      status='error', error_text='Failed')
             
             # done() should return True for OK row
-            assert logger.done(conn, 'Q001', 'e5', 'llama3.2:1b', 'base') == True
+            assert logger.done(conn, 'Q001', 'e5', 'llama3.2:1b', 'base', q_hash) == True
             
             # done() should return False for ERROR row (to allow retry)
-            assert logger.done(conn, 'Q001', 'e5', 'llama3.2:1b', 'defense') == False
+            assert logger.done(conn, 'Q001', 'e5', 'llama3.2:1b', 'defense', q_hash) == False
             
             conn.close()
         finally:
             logger.DB = original_db
+            logger.close_all()
 
 
 def test_run_config_written():
@@ -267,7 +297,8 @@ def test_run_config_written():
             with patch('pipeline.logger.get_git_commit', return_value='abc123'), \
                  patch('pipeline.logger.get_llm_digest', return_value='digest123'):
                 config_id = logger.log_run_config(conn, str(kb_csv), str(queries_csv), 
-                                                4096, 400, 'hash123', 'e5', 'llama3.2:1b')
+                                                4096, 400, 'hash123', 'e5', 'llama3.2:1b',
+                                                en_rows_hash='enhash123')
             
             # Verify config_id is returned
             assert config_id is not None
