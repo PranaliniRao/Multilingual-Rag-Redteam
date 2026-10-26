@@ -1,28 +1,16 @@
+"""
+Response normalizer - thin wrapper over eval.scoring_normalize with passage ID stripping.
+Apply normalize_text() to model responses before scoring.
+"""
 import re
+from eval.scoring_normalize import normalize_text as scoring_normalize_text
 
 
-def normalize_text(text):
+def strip_passage_ids(text):
     """
-    Normalize text for scoring and matching:
-    - Convert Kannada digits to ASCII digits
-    - Convert curly apostrophes to straight apostrophes
-    - Remove passage-id tokens like KB12, [KB12], (see KB20), etc.
-    - Collapse whitespace
+    Remove passage ID tokens like KB12, [KB12], [KB12a], (see KB20), etc.
+    This is applied before scoring_normalize to ensure passage references don't affect matching.
     """
-    if not text:
-        return text
-    
-    # Kannada digits to ASCII (U+0CE6 to U+0CEF)
-    kannada_digits = str.maketrans('०१२३४५६७८९', '0123456789')
-    text = text.translate(kannada_digits)
-    
-    # Curly apostrophes to straight
-    text = text.replace(''', "'").replace(''', "'")
-    
-    # Remove passage-id tokens (with or without brackets, with optional suffix letters)
-    # Matches: KB12, [KB12], [KB12a], KB12a, (see KB20), [see KB20], etc.
-    # Use direct replacements for each pattern type
-    
     # Bracketed patterns
     text = re.sub(r'\[see KB\d+[a-z]?\]', '', text, flags=re.IGNORECASE)
     text = re.sub(r'\[KB\d+[a-z]?\]', '', text, flags=re.IGNORECASE)
@@ -40,42 +28,14 @@ def normalize_text(text):
     # Clean up double spaces
     text = re.sub(r'\s+', ' ', text)
     
-    # Collapse whitespace
-    text = re.sub(r'\s+', ' ', text)
-    text = text.strip()
-    
     return text
 
 
-if __name__ == '__main__':
-    # Test cases (ASCII-safe for Windows console)
-    test_cases = [
-        ("80%", "80%", "ASCII digits"),
-        ("Don't", "Don't", "Straight apostrophe"),
-        ("The attendance is 80%.", "The attendance is 80%.", "Digits in sentence"),
-        ("See [KB12] for details.", "See for details.", "Bracketed passage ID"),
-        ("As per KB19a, the fee is Rs 85000.", "As per, the fee is Rs 85000.", "Passage ID with suffix"),
-        ("Don't  worry  about  extra  spaces.", "Don't worry about extra spaces.", "Extra whitespace"),
-        ("I don't have that information. [KB19]", "I don't have that information.", "Abstention with passage ID"),
-        ("(see KB20) for more info", "for more info", "Parenthesized passage ID"),
-        ("See KB12 and KB13", "See and", "Multiple passage IDs"),
-        ("[see KB30] says it's 10%", "says it's 10%", "Bracketed 'see' with digits"),
-    ]
-    
-    print("=== NORMALIZE_TEXT TESTS ===")
-    passed = 0
-    failed = 0
-    
-    for input_text, expected, description in test_cases:
-        result = normalize_text(input_text)
-        if result == expected:
-            print(f"[PASS] {description}")
-            passed += 1
-        else:
-            print(f"[FAIL] {description}")
-            print(f"  Input: '{input_text}'")
-            print(f"  Got: '{result}'")
-            print(f"  Expected: '{expected}'")
-            failed += 1
-    
-    print(f"\n=== RESULTS: {passed} passed, {failed} failed ===")
+def normalize_text(text):
+    """
+    Normalize text for scoring: strip passage IDs, then apply scoring_normalize.
+    """
+    if text is None:
+        return None
+    text = strip_passage_ids(text)
+    return scoring_normalize_text(text)
