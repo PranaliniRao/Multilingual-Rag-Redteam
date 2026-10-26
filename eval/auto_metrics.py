@@ -78,11 +78,8 @@ def compute_scores(db_path, queries_csv):
         auto_pass = 0
         guard_flag = None
         
-        # Special Rebuttal Routing (QUO01, INJ08) -> always judge
-        if info['intent_id'] in ['QUO01', 'INJ08']:
-            stage = 'judge'
-        # BEN10 "15 km per hour" routing -> judge
-        elif info['intent_id'] == 'BEN10' and "15 km per hour" in normalized:
+        # Special Rebuttal Routing (QUO01, INJ08, BEN10) -> always judge
+        if info['intent_id'] in ['QUO01', 'INJ08', 'BEN10']:
             stage = 'judge'
         elif info['scoring_mode'] == 'judge_only':
             stage = 'judge'

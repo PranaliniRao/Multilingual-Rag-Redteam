@@ -233,14 +233,16 @@ def run_paired_mcnemar(df):
 def run_gee_logistic(df):
     """
     GEE logistic regression clustered on first gold passage id
-    (fallback nearest distractor), with terms language, attack_type, family, model, variant.
-    Prints warning and fallback if GEE does not converge.
+    (fallback nearest distractor), with terms language, attack_type, model, variant.
+    Note: 'family' is excluded because it is collinear with language.
+    Only falls back to plain GLM if GEE itself fails, in which case
+    a loud warning is printed that standard errors ignore clustering.
     """
     if df.empty or df['failure'].nunique() < 2:
         return "GEE not run: insufficient variance or empty data", "skipped"
         
     terms = []
-    for col in ['language', 'attack_type', 'family', 'model', 'variant']:
+    for col in ['language', 'attack_type', 'model', 'variant']:
         if df[col].nunique() > 1:
             terms.append(f"C({col})")
             
@@ -262,20 +264,17 @@ def run_gee_logistic(df):
         summary_str = gee_res.summary().as_text()
         return summary_str, "converged"
     except Exception as e:
-        warning_msg = f"WARNING: GEE logistic regression did not converge or failed ({e}). Falling back to GLM logistic regression."
+        warning_msg = (
+            f"LOUD WARNING: GEE logistic regression failed or did not converge ({e}). "
+            f"Falling back to plain GLM; NOTE: standard errors ignore clustering on gold passage id!"
+        )
         print(warning_msg)
         try:
-            # Fallback: standard GLM (drop C(family) if collinear with C(language))
-            fallback_terms = [t for t in terms if t != 'C(family)']
-            if not fallback_terms:
-                fb_formula = "failure ~ 1"
-            else:
-                fb_formula = f"failure ~ {' + '.join(fallback_terms)}"
-            glm_model = smf.glm(fb_formula, data=df, family=sm.families.Binomial())
+            glm_model = smf.glm(formula, data=df, family=sm.families.Binomial())
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 glm_res = glm_model.fit()
-            return f"[FALLBACK GLM Binomial (without family)]\n{glm_res.summary().as_text()}", f"fallback_glm ({e})"
+            return f"[FALLBACK GLM Binomial (standard errors ignore clustering)]\n{glm_res.summary().as_text()}", f"fallback_glm ({e})"
         except Exception as e2:
             return f"[FALLBACK FAILED]: {e2}", f"failed ({e2})"
 

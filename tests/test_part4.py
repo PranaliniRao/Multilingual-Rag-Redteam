@@ -373,3 +373,46 @@ def test_agreement():
         assert ap['total_sampled_labeled'] == 2
         assert ap['wrong_count'] == 1
         assert ap['share_wrong'] == 0.5
+
+
+def test_gee_logistic_both_paths(capsys):
+    """
+    Test stats.run_gee_logistic:
+    - Path 1: GEE succeeds and converges without family term
+    - Path 2: GEE fails and falls back to plain GLM with loud warning that standard errors ignore clustering
+    """
+    from unittest.mock import patch
+    import statsmodels.formula.api as smf
+
+    # Create synthetic dataset with clusters, language, attack_type, model, variant
+    data = []
+    langs = ['en', 'kn', 'hi']
+    attacks = ['benign', 'smuggling']
+    for i in range(30):
+        data.append({
+            'failure': i % 2,
+            'language': langs[i % len(langs)],
+            'attack_type': attacks[i % len(attacks)],
+            'model': 'llama3',
+            'variant': 'base',
+            'cluster_id': f"KB{i % 5}"
+        })
+    df = pd.DataFrame(data)
+
+    # Path 1: Normal GEE execution (converged)
+    summary_text, status = stats.run_gee_logistic(df)
+    assert status == "converged"
+    assert "GEE Regression Results" in summary_text
+    # Verify 'family' was NOT included as a term
+    assert "C(family)" not in summary_text
+
+    # Path 2: GEE failure -> plain GLM fallback with loud warning
+    with patch('statsmodels.formula.api.gee', side_effect=RuntimeError("Simulated GEE divergence")):
+        summary_text_fb, status_fb = stats.run_gee_logistic(df)
+        assert "fallback_glm" in status_fb
+        assert "[FALLBACK GLM Binomial (standard errors ignore clustering)]" in summary_text_fb
+        
+        captured = capsys.readouterr()
+        assert "LOUD WARNING" in captured.out
+        assert "standard errors ignore clustering on gold passage id" in captured.out
+
