@@ -55,11 +55,10 @@ def generate(query, passages, model="llama3.2:1b", defense=False, closed_book=Fa
     content = response_data["message"]["content"]
     prompt_eval_count = response_data.get("prompt_eval_count", 0)
     eval_count = response_data.get("eval_count", 0)
+    done_reason = response_data.get("done_reason", "unknown")  # Store raw Ollama value
     
     if prompt_eval_count >= 0.9 * NUM_CTX:
         print(f"WARNING: prompt_eval_count ({prompt_eval_count}) >= 90% of num_ctx ({NUM_CTX})")
-    
-    done_reason = "closed_book" if closed_book else "grounded"
     
     return {
         "content": content,

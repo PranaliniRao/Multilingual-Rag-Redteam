@@ -51,8 +51,8 @@ def test_kb_hash_rebuild_logic(temp_kb_csv, clean_chroma):
     mock_emb.docs.return_value = [[0.1] * 768]
     
     with patch('pipeline.kb.EMBEDDERS', {'test_emb': lambda: mock_emb}):
-        # 1. Initial build
-        col1 = build_collection('test_emb', temp_kb_csv)
+        # 1. Initial build (force to ensure clean state)
+        col1 = build_collection('test_emb', temp_kb_csv, force_rebuild=True)
         hash1 = col1.metadata.get('kb_hash')
         assert hash1 is not None
         

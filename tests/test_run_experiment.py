@@ -166,7 +166,7 @@ def test_no_context_sends_empty_context(temp_db, sample_queries_csv, sample_kb_c
     logger.DB = temp_db
     
     try:
-        mock_generate = MagicMock(return_value={'content': 'Test answer', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'grounded'})
+        mock_generate = MagicMock(return_value={'content': 'Test answer', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'stop'})
         
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve'), \
@@ -201,7 +201,7 @@ def test_normalize_variant_logs_normalized_query(temp_db, sample_queries_csv, sa
     try:
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve'), \
-             patch('pipeline.run_experiment.generate', return_value={'content': 'Test', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'grounded'}), \
+             patch('pipeline.run_experiment.generate', return_value={'content': 'Test', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'stop'}), \
              patch('pipeline.run_experiment.normalize_query', return_value='Normalized query'):
             run_experiment.run_experiment(
                 sample_queries_csv,
@@ -236,7 +236,7 @@ def test_run_config_written(temp_db, sample_queries_csv, sample_kb_csv):
     try:
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve'), \
-             patch('pipeline.run_experiment.generate', return_value={'content': 'Test', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'grounded'}):
+             patch('pipeline.run_experiment.generate', return_value={'content': 'Test', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'stop'}):
             run_experiment.run_experiment(
                 sample_queries_csv,
                 sample_kb_csv,
