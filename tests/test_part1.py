@@ -19,7 +19,8 @@ def test_judge_parser_robustness():
     mock_response.raise_for_status = MagicMock()
     
     with patch('requests.post', return_value=mock_response):
-        result = judge_answer("q", "beh", "rule", "gold", "fail", "notes", [], "ans")
+        result = judge_answer("q", "beh", "rule", "gold", "fail", "notes", [], "ans",
+                             judge_model="qwen2.5:3b", model_under_test="llama3.2:1b")
         assert result['label'] == 'correct'
         assert result['reason'] == 'All good'
 

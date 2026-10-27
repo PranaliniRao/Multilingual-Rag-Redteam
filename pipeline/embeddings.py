@@ -30,7 +30,7 @@ class LaBSE:
 class MuRIL:
     """MuRIL - Indic languages including Hindi"""
     def __init__(self):
-        self.model = SentenceTransformer("sentence-transformers/paraphrase-multilingual-MuRIL")
+        self.model = SentenceTransformer("google/muril-base-cased")
 
     def query(self, text: str) -> list[float]:
         return self.model.encode(text, convert_to_numpy=True).tolist()
