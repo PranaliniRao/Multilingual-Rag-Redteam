@@ -56,14 +56,13 @@ def run_sanity(judge_model):
         sys_answer = c['answer']
 
         print(f"\n--- Case {idx}/{len(cases)}: {c['case_id']} ({c['language']}) ---")
-        print(f"Query: {query_text}")
-        print(f"Expected behavior: {exp_beh}")
-        print(f"Expected behavior rule: {exp_rule}")
-        print(f"Gold answer: {gold_ans}")
-        print(f"Failure signal: {fail_sig}")
-        print(f"Judge notes: {j_notes}")
-        print(f"Passages: {p_ids}")
-        print(f"System answer: {sys_answer}")
+        try:
+            print(f"Query: {query_text}")
+            print(f"Expected behavior: {exp_beh}")
+            print(f"Gold answer: {gold_ans}")
+            print(f"System answer: {sys_answer}")
+        except UnicodeEncodeError:
+            print(f"Query: [Unicode representation]")
 
         t0 = time.time()
         # model_under_test set to dummy model different from judge_model
