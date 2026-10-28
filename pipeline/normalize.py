@@ -10,6 +10,11 @@ def normalize_query(query_text, model="llama3.2:1b"):
     
     Only translates/cleans the query text - never answers the question.
     Preserves the exact meaning and intent.
+    
+    Note: This function is called only for code-mixed languages (kn-en, hi-en).
+    Pure Kannada (kn) or Hindi (hi) queries are not normalized in the pipeline.
+    The rewriter may return None or unchanged text if the model determines
+    the query is already English or does not need translation.
     """
     
     prompt = f"""Rewrite the following query into clean, standard English.

@@ -166,9 +166,9 @@ def run_experiment(
                                          status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
                                 continue
                         
-                        # Normalize if variant includes normalize
+                        # Normalize if variant includes normalize and language is code-mixed
                         normalized_query = None
-                        if 'normalize' in variant and language == 'kn-en':
+                        if 'normalize' in variant and language in ['kn-en', 'hi-en']:
                             print(f"  Normalizing query {query_id}...")
                             normalized_query = normalize_query(query_text, llm)
                             if normalized_query.startswith('ERROR:'):
