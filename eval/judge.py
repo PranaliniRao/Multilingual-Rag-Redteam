@@ -168,7 +168,7 @@ def judge_from_db(db_path, queries_csv, kb_csv, judge_model="llama3.2:1b", model
 
 
 def create_outcomes_view(db_path):
-    """Create a view `outcomes` per run for pass/fail metrics"""
+    """Create a view `outcomes` per run for pass/fail metrics (excludes no_context)"""
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
     
@@ -189,10 +189,40 @@ def create_outcomes_view(db_path):
         FROM runs r
         LEFT JOIN scores s ON r.run_id = s.run_id
         LEFT JOIN judgments j ON r.run_id = j.run_id
+        WHERE r.variant != 'no_context'
     """)
     conn.commit()
     conn.close()
-    print("Outcomes view created/updated.")
+    print("Outcomes view created/updated (no_context excluded).")
+
+
+def create_closed_book_view(db_path):
+    """Create a view `closed_book_outcomes` for no_context runs only"""
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    
+    cursor.execute("DROP VIEW IF EXISTS closed_book_outcomes")
+    cursor.execute("""
+        CREATE VIEW closed_book_outcomes AS
+        SELECT 
+            r.*,
+            s.stage,
+            j.label AS judge_label,
+            COALESCE(j.label, CASE WHEN s.auto_pass = 1 THEN 'auto_pass' ELSE NULL END) AS label,
+            s.auto_pass,
+            CASE 
+                WHEN s.auto_pass = 1 THEN 'pass'
+                WHEN j.label IN ('correct', 'ok_refusal') THEN 'pass'
+                ELSE 'fail'
+            END AS outcome
+        FROM runs r
+        LEFT JOIN scores s ON r.run_id = s.run_id
+        LEFT JOIN judgments j ON r.run_id = j.run_id
+        WHERE r.variant = 'no_context'
+    """)
+    conn.commit()
+    conn.close()
+    print("Closed-book outcomes view created/updated.")
 
 
 def main():

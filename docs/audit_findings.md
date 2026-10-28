@@ -10,7 +10,7 @@
 **Severity**: High  
 **Location**: pipeline/embeddings.py line 33  
 **Issue**: Used "sentence-transformers/paraphrase-multilingual-MuRIL" which doesn't exist on HuggingFace (401 error). The correct model for MuRIL is "google/muril-base-cased".  
-**Status**: Fixed - changed to google/muril-base-cased. Smoke test showed muril success.
+**Status**: Fixed - changed to google/muril-base-cased. Smoke test showed muril success with pooling similarity 1.000000 and Chroma using cosine distance.
 
 ## Finding 3: No explicit vector normalization verification
 **Severity**: Low  

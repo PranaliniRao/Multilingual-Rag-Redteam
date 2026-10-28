@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import pandas as pd
 
-from eval.judge import create_outcomes_view
+from eval.judge import create_outcomes_view, create_closed_book_view
 
 
 def generate_closed_book_report(db_path, queries_csv, output_csv=None):
@@ -26,18 +26,19 @@ def generate_closed_book_report(db_path, queries_csv, output_csv=None):
                 'parametric_distinct': row.get('parametric_distinct', 'no').strip().lower()
             }
             
-    # Ensure outcomes view exists
+    # Ensure outcomes views exist
     create_outcomes_view(db_path)
+    create_closed_book_view(db_path)
     
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     
-    # Query outcomes for no_context runs
+    # Query closed_book_outcomes for no_context runs
     cursor.execute("""
         SELECT o.run_id, o.query_id, o.variant, o.llm, o.raw_answer, o.outcome, o.stage, o.judge_label, o.auto_pass
-        FROM outcomes o
-        WHERE o.variant = 'no_context' AND o.status = 'ok'
+        FROM closed_book_outcomes o
+        WHERE o.status = 'ok'
     """)
     rows = cursor.fetchall()
     conn.close()

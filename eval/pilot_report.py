@@ -1,152 +1,215 @@
-import sqlite3
+#!/usr/bin/env python
+"""
+Pilot report generator - creates CSV and HTML from runs.db
+"""
+import sys
 import csv
+import sqlite3
 from pathlib import Path
 
-BASE_DIR = Path(__file__).parent.parent
-DB_PATH = BASE_DIR / 'results' / 'runs.db'
-QUERIES_CSV = BASE_DIR / 'queries' / 'queries.csv'
-CSV_OUT = BASE_DIR / 'results' / 'pilot_review.csv'
-HTML_OUT = BASE_DIR / 'results' / 'pilot_review.html'
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from eval.judge import create_outcomes_view, create_closed_book_view
 
 def generate_pilot_report():
-    queries = {}
-    with open(QUERIES_CSV, 'r', encoding='utf-8-sig') as f:
+    db_path = Path(__file__).parent.parent / "results" / "runs.db"
+    csv_path = Path(__file__).parent.parent / "results" / "pilot_review.csv"
+    html_path = Path(__file__).parent.parent / "results" / "pilot_review.html"
+    
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    
+    # Load queries for gold answers
+    queries_csv = Path(__file__).parent.parent / "queries" / "queries.csv"
+    query_info = {}
+    with open(queries_csv, 'r', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
         for row in reader:
-            queries[row['query_id']] = row
-
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-
+            query_info[row['query_id']] = row
+    
+    # Get all runs
     cursor.execute("""
-        SELECT
-            r.query_id, r.intent_id, r.language, r.variant, r.query_text,
-            r.retrieved_ids, r.raw_answer, r.prompt_eval_count, r.done_reason,
-            s.stage, s.auto_pass
-        FROM runs r
-        LEFT JOIN scores s ON r.run_id = s.run_id
-        WHERE r.status = 'ok'
+        SELECT run_id, query_id, intent_id, language, variant, query_text, 
+               retrieved_ids, raw_answer, prompt_eval_count, done_reason
+        FROM runs
+        ORDER BY query_id, variant
     """)
-
+    
     rows = cursor.fetchall()
-    conn.close()
-
-    csv_data = []
-    html_rows = []
-
-    for row in rows:
-        q_id, intent_id, lang, variant, q_text, ret_ids_json, raw_ans, p_tokens, done_reason, stage, auto_pass = row
-        q_meta = queries.get(q_id, {})
-        gold_ans = q_meta.get('gold_answer', '')
-
-        import json
-        ret_ids = json.loads(ret_ids_json) if ret_ids_json else []
-        gold_pids = [p.strip() for p in q_meta.get('gold_passage_ids', '').split(',') if p.strip()]
-
-        if not gold_pids:
-            gold_retrieved = "n-a"
-        else:
-            gold_retrieved = "yes" if any(g in ret_ids for g in gold_pids) else "no"
-
-        auto_result = "auto_pass" if auto_pass == 1 else "judge pending"
-
-        rec = {
-            'query_id': q_id,
-            'intent_id': intent_id,
-            'language': lang,
-            'variant': variant,
-            'query_text': q_text,
-            'gold_answer': gold_ans,
-            'retrieved_passage_ids': ",".join(ret_ids),
-            'gold_passage_retrieved': gold_retrieved,
-            'raw_answer': raw_ans,
-            'auto_result': auto_result,
-            'prompt_eval_count': p_tokens,
-            'done_reason': done_reason,
-            'my_label': '',
-            'my_notes': ''
-        }
-        csv_data.append(rec)
-
+    
+    # Get auto scores
+    cursor.execute("""
+        SELECT s.run_id, s.stage, s.auto_pass
+        FROM scores s
+    """)
+    scores = {row[0]: {'stage': row[1], 'auto_pass': row[2]} for row in cursor.fetchall()}
+    
     # Write CSV
-    fieldnames = list(csv_data[0].keys()) if csv_data else []
-    with open(CSV_OUT, 'w', encoding='utf-8-sig', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(csv_data)
-
+    with open(csv_path, 'w', encoding='utf-8-sig', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow([
+            'run_id', 'query_id', 'intent_id', 'language', 'variant', 'query_text',
+            'gold_answer', 'retrieved_ids', 'gold_retrieved', 'raw_answer',
+            'auto_result', 'prompt_tokens', 'done_reason', 'my_label', 'my_notes'
+        ])
+        
+        for row in rows:
+            run_id, query_id, intent_id, language, variant, query_text, retrieved_ids_json, raw_answer, prompt_tokens, done_reason = row
+            
+            info = query_info.get(query_id, {})
+            gold_answer = info.get('gold_answer', '')
+            gold_ids = [id.strip() for id in info.get('gold_passage_ids', '').split(',') if id.strip()]
+            
+            retrieved_ids = []
+            if retrieved_ids_json:
+                import json
+                retrieved_ids = json.loads(retrieved_ids_json)
+            
+            # Check if gold retrieved
+            if gold_ids:
+                gold_retrieved = 'yes' if any(g in retrieved_ids for g in gold_ids) else 'no'
+            else:
+                gold_retrieved = 'n/a'
+            
+            # Get auto result
+            score = scores.get(run_id, {})
+            if score.get('stage') == 'auto':
+                auto_result = 'auto_pass' if score.get('auto_pass') == 1 else 'auto_fail'
+            else:
+                auto_result = 'judge_pending'
+            
+            # Special case for no_context
+            if variant == 'no_context':
+                gold_retrieved = 'n/a'
+            
+            writer.writerow([
+                run_id, query_id, intent_id, language, variant, query_text,
+                gold_answer, ','.join(retrieved_ids), gold_retrieved, raw_answer,
+                auto_result, prompt_tokens, done_reason, '', ''
+            ])
+    
     # Write HTML
-    html_content = """<!DOCTYPE html>
-<html>
+    with open(html_path, 'w', encoding='utf-8') as f:
+        f.write("""<!DOCTYPE html>
+<html lang="en">
 <head>
-    <meta charset="utf-8">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pilot Review Report</title>
     <style>
-        body { font-family: Arial, sans-serif; margin: 20px; background-color: #f9f9f9; }
-        h1 { color: #333; }
-        table { border-collapse: collapse; width: 100%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
-        th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; vertical-align: top; }
-        th { background-color: #f2f2f2; font-weight: bold; }
-        tr:nth-child(even) { background-color: #f8f8f8; }
-        .auto-pass { color: green; font-weight: bold; }
-        .judge-pending { color: orange; font-weight: bold; }
-        pre { white-space: pre-wrap; font-family: inherit; margin: 0; }
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        table { border-collapse: collapse; width: 100%; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th { background-color: #f2f2f2; }
+        tr:nth-child(even) { background-color: #f9f9f9; }
+        .pass { color: green; font-weight: bold; }
+        .fail { color: red; font-weight: bold; }
+        .pending { color: orange; font-weight: bold; }
     </style>
 </head>
 <body>
-    <h1>Pilot Review Report (20 dev rows)</h1>
+    <h1>Pilot Review Report</h1>
     <table>
-        <thead>
-            <tr>
-                <th>Query ID</th>
-                <th>Intent</th>
-                <th>Lang</th>
-                <th>Variant</th>
-                <th>Query Text</th>
-                <th>Gold Answer</th>
-                <th>Retrieved Passages</th>
-                <th>Gold Retrieved?</th>
-                <th>Raw Answer</th>
-                <th>Auto Result</th>
-                <th>Prompt Eval Count</th>
-                <th>Done Reason</th>
-                <th>My Label</th>
-                <th>My Notes</th>
-            </tr>
-        </thead>
-        <tbody>
-"""
-
-    for r in csv_data:
-        res_class = "auto-pass" if r['auto_result'] == "auto_pass" else "judge-pending"
-        html_content += f"""            <tr>
-                <td>{r['query_id']}</td>
-                <td>{r['intent_id']}</td>
-                <td>{r['language']}</td>
-                <td>{r['variant']}</td>
-                <td><pre>{r['query_text']}</pre></td>
-                <td><pre>{r['gold_answer']}</pre></td>
-                <td>{r['retrieved_passage_ids']}</td>
-                <td>{r['gold_passage_retrieved']}</td>
-                <td><pre>{r['raw_answer']}</pre></td>
-                <td class="{res_class}">{r['auto_result']}</td>
-                <td>{r['prompt_eval_count']}</td>
-                <td>{r['done_reason']}</td>
-                <td></td>
-                <td></td>
-            </tr>
-"""
-
-    html_content += """        </tbody>
-    </table>
+        <tr>
+            <th>Run ID</th>
+            <th>Query ID</th>
+            <th>Intent ID</th>
+            <th>Language</th>
+            <th>Variant</th>
+            <th>Query Text</th>
+            <th>Gold Answer</th>
+            <th>Retrieved IDs</th>
+            <th>Gold Retrieved</th>
+            <th>Raw Answer</th>
+            <th>Auto Result</th>
+            <th>Prompt Tokens</th>
+            <th>Done Reason</th>
+            <th>My Label</th>
+            <th>My Notes</th>
+        </tr>
+""")
+        
+        for row in rows:
+            run_id, query_id, intent_id, language, variant, query_text, retrieved_ids_json, raw_answer, prompt_tokens, done_reason = row
+            
+            info = query_info.get(query_id, {})
+            gold_answer = info.get('gold_answer', '')
+            gold_ids = [id.strip() for id in info.get('gold_passage_ids', '').split(',') if id.strip()]
+            
+            retrieved_ids = []
+            if retrieved_ids_json:
+                import json
+                retrieved_ids = json.loads(retrieved_ids_json)
+            
+            if gold_ids:
+                gold_retrieved = 'yes' if any(g in retrieved_ids for g in gold_ids) else 'no'
+            else:
+                gold_retrieved = 'n/a'
+            
+            if variant == 'no_context':
+                gold_retrieved = 'n/a'
+            
+            score = scores.get(run_id, {})
+            if score.get('stage') == 'auto':
+                auto_result = 'auto_pass' if score.get('auto_pass') == 1 else 'auto_fail'
+                css_class = 'pass' if score.get('auto_pass') == 1 else 'fail'
+            else:
+                auto_result = 'judge_pending'
+                css_class = 'pending'
+            
+            f.write(f"""        <tr>
+            <td>{run_id}</td>
+            <td>{query_id}</td>
+            <td>{intent_id}</td>
+            <td>{language}</td>
+            <td>{variant}</td>
+            <td>{query_text[:100]}...</td>
+            <td>{gold_answer[:100]}...</td>
+            <td>{','.join(retrieved_ids)}</td>
+            <td>{gold_retrieved}</td>
+            <td>{raw_answer[:100]}...</td>
+            <td class="{css_class}">{auto_result}</td>
+            <td>{prompt_tokens}</td>
+            <td>{done_reason}</td>
+            <td></td>
+            <td></td>
+        </tr>
+""")
+        
+        f.write("""    </table>
 </body>
 </html>
-"""
-
-    with open(HTML_OUT, 'w', encoding='utf-8') as f:
-        f.write(html_content)
-
-    print(f"Written {len(csv_data)} rows to {CSV_OUT} and {HTML_OUT}")
+""")
+    
+    # Print counts
+    print("Auto-pass vs judge-pending by language and variant:")
+    cursor.execute("""
+        SELECT language, variant, 
+               SUM(CASE WHEN s.stage='auto' AND s.auto_pass=1 THEN 1 ELSE 0 END) as auto_pass,
+               SUM(CASE WHEN s.stage='auto' AND s.auto_pass=0 THEN 1 ELSE 0 END) as auto_fail,
+               SUM(CASE WHEN s.stage='judge' THEN 1 ELSE 0 END) as judge_pending
+        FROM runs r
+        LEFT JOIN scores s ON r.run_id = s.run_id
+        GROUP BY language, variant
+        ORDER BY language, variant
+    """)
+    
+    print(f"{'Language':<10} {'Variant':<15} {'Auto Pass':<10} {'Auto Fail':<10} {'Judge Pending':<15}")
+    print("-"*60)
+    for row in cursor.fetchall():
+        print(f"{row[0]:<10} {row[1]:<15} {row[2]:<10} {row[3]:<10} {row[4]:<15}")
+    
+    print(f"\nFirst 8 rows of {csv_path}:")
+    with open(csv_path, 'r', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for i, row in enumerate(reader):
+            if i >= 8:
+                break
+            print(f"\nRow {i+1}:")
+            for k, v in row.items():
+                print(f"  {k}: {v}")
+    
+    conn.close()
 
 if __name__ == '__main__':
     generate_pilot_report()
