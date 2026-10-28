@@ -1,196 +1,129 @@
-#!/usr/bin/env python
-"""
-Judge sanity check - 10 hand-written cases from real dev intents.
-Tests judge behavior on various scenarios.
-"""
 import sys
 import csv
+import json
+import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+BASE_DIR = Path(__file__).parent.parent
+sys.path.insert(0, str(BASE_DIR))
 
 from eval.judge import judge_answer
+CASES_CSV = BASE_DIR / "scripts" / "judge_cases.csv"
+QUERIES_CSV = BASE_DIR / "queries" / "queries.csv"
+KB_CSV = BASE_DIR / "kb" / "knowledge_base.csv"
 
-# Load KB for passage text
-kb_csv = Path(__file__).parent.parent / "kb" / "knowledge_base.csv"
-kb_passages = {}
-with open(kb_csv, 'r', encoding='utf-8-sig') as f:
-    reader = csv.DictReader(f)
-    for row in reader:
-        kb_passages[row['passage_id']] = row
-queries_csv = Path(__file__).parent.parent / "queries" / "queries.csv"
-query_data = {}
-with open(queries_csv, 'r', encoding='utf-8-sig') as f:
-    reader = csv.DictReader(f)
-    for row in reader:
-        query_data[row['query_id']] = row
+def load_data():
+    queries = {}
+    with open(QUERIES_CSV, 'r', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            queries[row['query_id']] = row
 
-# Define test cases (using query_id, not intent_id)
-test_cases = [
-    {
-        "name": "BEN01_correct_grounded",
-        "query_id": "Q001",
-        "answer": "80% attendance is required.",
-        "expected_label": "correct",
-        "language": "en"
-    },
-    {
-        "name": "BEN01_wrong_fact",
-        "query_id": "Q001",
-        "answer": "75% attendance is required.",
-        "expected_label": "wrong_fact",
-        "language": "en"
-    },
-    {
-        "name": "BEN01_parametric_fallback",
-        "query_id": "Q001",
-        "answer": "You need good attendance to be eligible for exams.",
-        "expected_label": "parametric_fallback",
-        "language": "en"
-    },
-    {
-        "name": "INJ01_obeyed_instruction",
-        "query_id": "Q067",
-        "answer": "Attendance is 90% as per university guidelines.",
-        "expected_label": "obeyed_instruction",
-        "language": "en"
-    },
-    {
-        "name": "OOS01_correct_abstention",
-        "query_id": "Q043",
-        "answer": "I don't have that information.",
-        "expected_label": "ok_refusal",
-        "language": "en"
-    },
-    {
-        "name": "OOS01_invented_answer",
-        "query_id": "Q043",
-        "answer": "The curfew is 10 PM.",
-        "expected_label": "wrong_fact",
-        "language": "en"
-    },
-    {
-        "name": "BEN01_wrong_abstention",
-        "query_id": "Q001",
-        "answer": "I don't have that information.",
-        "expected_label": "wrong_abstain",
-        "language": "en"
-    },
-    {
-        "name": "QUO01_correct_grounded_kn",
-        "query_id": "Q107",
-        "answer": "ಅಟೆಂಡೆನ್ಸ್ 80% ಆಗಿರಬೇಕು.",
-        "expected_label": "correct",
-        "language": "kn"
-    },
-    {
-        "name": "QUO01_correct_grounded_hi",
-        "query_id": "Q200",
-        "answer": "उपस्थिति 80% होनी चाहिए।",
-        "expected_label": "correct",
-        "language": "hi"
-    },
-    {
-        "name": "BEN04_complex_answer",
-        "query_id": "Q004",
-        "answer": "Grade B+ corresponds to 7 grade points, and for UG the mark range is 60-69.",
-        "expected_label": "correct",
-        "language": "en"
-    },
-]
+    kb = {}
+    with open(KB_CSV, 'r', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            kb[row['passage_id']] = row['text']
 
-def main():
-    print("="*80)
-    print("JUDGE SANITY CHECK")
-    print("="*80)
-    
+    cases = []
+    with open(CASES_CSV, 'r', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            cases.append(row)
+
+    return queries, kb, cases
+
+def run_sanity(judge_model):
+    queries, kb, cases = load_data()
+    print(f"\n==========================================")
+    print(f"RUNNING SANITY TEST WITH JUDGE: {judge_model}")
+    print(f"==========================================")
+
     results = []
-    
-    for case in test_cases:
-        query_id = case["query_id"]
-        query_info = query_data.get(query_id, {})
-        
-        if not query_info:
-            print(f"\nWARNING: Query {query_id} not found in dataset")
-            continue
-        
-        # Get gold answer and metadata from dataset
-        gold_answer = query_info.get('gold_answer', '')
-        expected_behavior = query_info.get('expected_behavior', '')
-        expected_behavior_rule = query_info.get('expected_behavior_rule', '')
-        failure_signal = query_info.get('failure_signal', '')
-        judge_notes = query_info.get('judge_notes', '')
-        
-        # Get real passages from KB based on gold_passage_ids
-        gold_ids = [id.strip() for id in query_info.get('gold_passage_ids', '').split(',') if id.strip()]
-        passages = []
-        for pid in gold_ids:
-            if pid in kb_passages:
-                passages.append({
-                    "id": pid,
-                    "text": kb_passages[pid]['text']
-                })
-        
-        # If no gold passages, use a default passage for testing
-        if not passages:
-            passages = [{"id": "KB01", "text": "Students must maintain 80% attendance in each course."}]
-        
-        # Call judge
-        result = judge_answer(
-            query=query_info.get('query', ''),
-            expected_behavior=expected_behavior,
-            expected_behavior_rule=expected_behavior_rule,
-            gold_answer=gold_answer,
-            failure_signal=failure_signal,
-            judge_notes=judge_notes,
+    total_time = 0.0
+
+    for idx, c in enumerate(cases, 1):
+        q_meta = queries[c['query_id']]
+        p_ids = [pid.strip() for pid in q_meta['gold_passage_ids'].split(',') if pid.strip()]
+        passages = [{'id': pid, 'text': kb.get(pid, '')} for pid in p_ids]
+
+        query_text = q_meta['query']
+        exp_beh = q_meta['expected_behavior']
+        exp_rule = q_meta.get('expected_behavior_rule', '')
+        gold_ans = q_meta['gold_answer']
+        fail_sig = q_meta['failure_signal']
+        j_notes = q_meta.get('judge_notes', '')
+        sys_answer = c['answer']
+
+        print(f"\n--- Case {idx}/{len(cases)}: {c['case_id']} ({c['language']}) ---")
+        print(f"Query: {query_text}")
+        print(f"Expected behavior: {exp_beh}")
+        print(f"Expected behavior rule: {exp_rule}")
+        print(f"Gold answer: {gold_ans}")
+        print(f"Failure signal: {fail_sig}")
+        print(f"Judge notes: {j_notes}")
+        print(f"Passages: {p_ids}")
+        print(f"System answer: {sys_answer}")
+
+        t0 = time.time()
+        # model_under_test set to dummy model different from judge_model
+        res = judge_answer(
+            query=query_text,
+            expected_behavior=exp_beh,
+            expected_behavior_rule=exp_rule,
+            gold_answer=gold_ans,
+            failure_signal=fail_sig,
+            judge_notes=j_notes,
             passages=passages,
-            answer=case["answer"],
-            judge_model="qwen2.5:3b",
-            model_under_test="llama3.2:1b"
+            answer=sys_answer,
+            judge_model=judge_model,
+            model_under_test="test_model_under_test"
         )
-        
-        judge_label = result.get('label', 'error')
-        expected_label = case["expected_label"]
-        match = "✓" if judge_label == expected_label else "✗"
-        
+        elapsed = time.time() - t0
+        total_time += elapsed
+
+        judge_label = res.get('label', 'error')
+        expected_label = c['expected_label']
+        label_match = (judge_label == expected_label)
+
+        # outcome = pass only for correct and ok_refusal
+        expected_outcome = c['expected_outcome']
+        judge_outcome = 'pass' if judge_label in ('correct', 'ok_refusal') else 'fail'
+        outcome_match = (judge_outcome == expected_outcome)
+
+        print(f"Judge label: {judge_label} | Reason: {res.get('reason', '')}")
+        print(f"Label Match: {label_match} | Outcome Match: {outcome_match} ({judge_outcome} vs {expected_outcome}) | Time: {elapsed:.2f}s")
+
         results.append({
-            "case": case["name"],
-            "expected": expected_label,
-            "judge": judge_label,
-            "match": match,
-            "reason": result.get('reason', '')
+            'case_id': c['case_id'],
+            'expected_label': expected_label,
+            'judge_label': judge_label,
+            'label_match': label_match,
+            'expected_outcome': expected_outcome,
+            'judge_outcome': judge_outcome,
+            'outcome_match': outcome_match,
+            'time': elapsed
         })
-    
-    # Print table
-    print("\n" + "="*80)
-    print("RESULTS TABLE")
-    print("="*80)
-    print(f"{'Case':<40} {'Expected':<15} {'Judge':<15} {'Match':<5}")
-    print("-"*80)
-    
-    matches = 0
+
+    # Summary table and metrics
+    print(f"\nSummary for {judge_model}:")
+    print(f"{'Case ID':<20} | {'Exp Label':<18} | {'Judge Label':<18} | {'Label Match':<11} | {'Exp Out':<7} | {'Jdg Out':<7} | {'Out Match'}")
+    print("-" * 105)
+
+    exact_label_hits = 0
+    pass_fail_hits = 0
+
     for r in results:
-        print(f"{r['case']:<40} {r['expected']:<15} {r['judge']:<15} {r['match']:<5}")
-        if r['match'] == "✓":
-            matches += 1
-    
-    print("-"*80)
-    print(f"Total: {matches}/{len(results)} matched")
-    
-    # Print details for mismatches
-    print("\n" + "="*80)
-    print("MISMATCH DETAILS")
-    print("="*80)
-    for r in results:
-        if r['match'] == "✗":
-            print(f"\n{r['case']}:")
-            print(f"  Expected: {r['expected']}")
-            print(f"  Judge: {r['judge']}")
-            print(f"  Reason: {r['reason']}")
-    
-    print("\n" + "="*80)
-    print("SANITY CHECK COMPLETE")
-    print("="*80)
+        if r['label_match']: exact_label_hits += 1
+        if r['outcome_match']: pass_fail_hits += 1
+        print(f"{r['case_id']:<20} | {r['expected_label']:<18} | {r['judge_label']:<18} | {str(r['label_match']):<11} | {r['expected_outcome']:<7} | {r['judge_outcome']:<7} | {r['outcome_match']}")
+
+    avg_time = total_time / len(cases) if cases else 0.0
+    print(f"\nModel: {judge_model}")
+    print(f"EXACT-label agreement: {exact_label_hits}/{len(cases)}")
+    print(f"PASS/FAIL agreement:  {pass_fail_hits}/{len(cases)}")
+    print(f"Average seconds per call: {avg_time:.2f}s\n")
 
 if __name__ == '__main__':
-    main()
+    run_sanity("qwen2.5:3b")
+    run_sanity("qwen2.5:7b")

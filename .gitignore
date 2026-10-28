@@ -1,9 +1,11 @@
-venv/
+# .gitignore
+results/*.db
+results/*.csv
+results/*.html
 __pycache__/
 *.pyc
+.pytest_cache/
 .env
-*.db
-*.sqlite
-*.gguf
-chroma_db/
-models/
+datasets/*.csv
+kb/*.csv
+queries/*.csv
