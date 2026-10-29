@@ -1,5 +1,6 @@
 import pytest
 from eval.normalize_text import normalize_text
+from pipeline.normalize import should_normalize, NORMALIZE_LANGUAGES
 
 
 def test_kannada_digits():
@@ -53,3 +54,15 @@ def test_empty_input():
     """Test empty input"""
     assert normalize_text("") == ""
     assert normalize_text(None) == None
+
+
+def test_should_normalize():
+    """Test should_normalize function for all supported languages"""
+    # Languages that should be normalized
+    for lang in NORMALIZE_LANGUAGES:
+        assert should_normalize(lang) == True, f"Language {lang} should be normalized"
+
+    # Languages that should NOT be normalized
+    assert should_normalize('en') == False
+    assert should_normalize('fr') == False
+    assert should_normalize('unknown') == False

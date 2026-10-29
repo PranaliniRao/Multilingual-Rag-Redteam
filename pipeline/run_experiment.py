@@ -8,7 +8,7 @@ import requests
 from .kb import build_collection
 from .retrieve import retrieve
 from .generate import generate
-from .normalize import normalize_query
+from .normalize import normalize_query, should_normalize, NORMALIZER_MODEL
 from .preflight import preflight_experiment  # noqa: F401 – kept for test mock targets
 from . import utils
 from .utils import check_model_installed
@@ -217,10 +217,10 @@ def run_experiment(
                                          status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
                                 continue
                         
-                        # Normalize if variant includes normalize and language is non-English
+                        # Normalize if variant includes normalize and language should be normalized
                         normalized_query = None
                         normalization_status = None
-                        if 'normalize' in variant and language in ['kn', 'kn-en', 'hi', 'hi-en']:
+                        if 'normalize' in variant and should_normalize(language):
                             print(f"  Normalizing query {query_id}...")
                             normalized_query = normalize_query(query_text, llm)
                             if normalized_query.startswith('ERROR:'):
@@ -239,7 +239,7 @@ def run_experiment(
                                     normalization_status = 'applied'
                                     print(f"    Normalization applied")
                         elif 'normalize' in variant:
-                            # normalize variant but English language - not applied
+                            # normalize variant but language not in NORMALIZE_LANGUAGES
                             normalization_status = 'not_applied'
                         
                         # Use normalized query if available

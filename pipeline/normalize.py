@@ -7,22 +7,24 @@ from .preflight import check_model_installed
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 NORMALIZER_MODEL = "llama3.2:1b"
 
+# Languages that should be normalized (non-English)
+NORMALIZE_LANGUAGES = ['kn', 'kn-en', 'hi', 'hi-en']
+
 
 def normalize_query(query_text, model="llama3.2:1b"):
     """Rewrite a code-mixed query into clean English.
-    
-    Only translates/cleans the query text - never answers the question.
+
+    Translates/cleans the query text - never answers the question.
     Preserves the exact meaning and intent.
-    
-    Note: This function is called only for code-mixed languages (kn-en, hi-en).
-    Pure Kannada (kn) or Hindi (hi) queries are not normalized in the pipeline.
+
+    Applies to kn, kn-en, hi, hi-en languages.
     The rewriter may return None or unchanged text if the model determines
     the query is already English or does not need translation.
     """
-    
+
     # Preflight check: ensure normalizer model is installed
     check_model_installed(model)
-    
+
     prompt = f"""Rewrite the following query into clean, standard English.
 The original query may mix English with Kannada or Hindi words.
 Preserve the exact meaning and intent of the question.
@@ -47,6 +49,11 @@ Rewritten English query:"""
         return response.strip()
     except Exception as e:
         return f"ERROR: {str(e)}"
+
+
+def should_normalize(language):
+    """Check if a language should be normalized"""
+    return language in NORMALIZE_LANGUAGES
 
 
 def main():
