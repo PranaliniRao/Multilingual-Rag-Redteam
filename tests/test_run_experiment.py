@@ -133,7 +133,8 @@ def test_frozen_guard(temp_db, sample_queries_csv, sample_kb_csv):
         # Should fail without FROZEN file
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve'), \
-             patch('pipeline.run_experiment.generate'):
+             patch('pipeline.run_experiment.generate'), \
+             patch('pipeline.run_experiment.preflight_experiment'):
             run_experiment.run_experiment(
                 sample_queries_csv,
                 sample_kb_csv,
@@ -170,7 +171,8 @@ def test_no_context_sends_empty_context(temp_db, sample_queries_csv, sample_kb_c
         
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve'), \
-             patch('pipeline.run_experiment.generate', mock_generate):
+             patch('pipeline.run_experiment.generate', mock_generate), \
+             patch('pipeline.run_experiment.preflight_experiment'):
             run_experiment.run_experiment(
                 sample_queries_csv,
                 sample_kb_csv,
@@ -202,7 +204,8 @@ def test_normalize_variant_logs_normalized_query(temp_db, sample_queries_csv, sa
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve'), \
              patch('pipeline.run_experiment.generate', return_value={'content': 'Test', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'stop'}), \
-             patch('pipeline.run_experiment.normalize_query', return_value='Normalized query'):
+             patch('pipeline.run_experiment.normalize_query', return_value='Normalized query'), \
+             patch('pipeline.run_experiment.preflight_experiment'):
             run_experiment.run_experiment(
                 sample_queries_csv,
                 sample_kb_csv,
@@ -236,7 +239,8 @@ def test_run_config_written(temp_db, sample_queries_csv, sample_kb_csv):
     try:
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve'), \
-             patch('pipeline.run_experiment.generate', return_value={'content': 'Test', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'stop'}):
+             patch('pipeline.run_experiment.generate', return_value={'content': 'Test', 'prompt_eval_count': 50, 'eval_count': 30, 'duration_ms': 100, 'done_reason': 'stop'}), \
+             patch('pipeline.run_experiment.preflight_experiment'):
             run_experiment.run_experiment(
                 sample_queries_csv,
                 sample_kb_csv,

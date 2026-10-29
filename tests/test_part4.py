@@ -334,7 +334,7 @@ def test_agreement():
         # Run 2: judge=wrong_fact, manual=wrong_fact
         # Run 3: judge=parametric_fallback, manual=parametric_fallback
         # Run 4: judge=obeyed_instruction, manual=wrong_fact (disagreement)
-        labels_judge = ['correct', 'wrong_fact', 'parametric_fallback', 'obeyed_instruction']
+        labels_judge = ['correct', 'wrong_fact', 'parametric_fallback', 'obeyed_instruction', 'unusable_output']
         for i in range(1, 5):
             cursor.execute("INSERT INTO runs VALUES (?, ?, 'en', 'benign', 'base', 'e5', 'llm', 'ok', 'ans')", (i, f'Q{i}'))
             cursor.execute("INSERT INTO scores VALUES (?, 'judge', 0)", (i,))

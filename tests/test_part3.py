@@ -26,7 +26,8 @@ def test_split_test_refused_unfrozen():
             writer.writerow(['Q1', 'BEN01', 'benign', 'kn', 'Q', 'test', 'draft'])
             
         with patch('pipeline.run_experiment.Path.exists', return_value=False), \
-             patch('sys.stdout', new=tempfile.TemporaryFile(mode='w+')) as mock_stdout:
+             patch('sys.stdout', new=tempfile.TemporaryFile(mode='w+')) as mock_stdout, \
+             patch('pipeline.run_experiment.preflight_experiment'):
             
             # Should be refused even with dry_run=True
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], 

@@ -46,7 +46,8 @@ def test_rerun_on_text_change(v3_db_path):
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', mock_gen), \
-             patch('pipeline.logger.get_llm_digest', return_value='digest'):
+             patch('pipeline.logger.get_llm_digest', return_value='digest'), \
+             patch('pipeline.run_experiment.preflight_experiment'):
             
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
         
@@ -56,7 +57,8 @@ def test_rerun_on_text_change(v3_db_path):
         mock_gen.reset_mock()
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
-             patch('pipeline.run_experiment.generate', mock_gen):
+             patch('pipeline.run_experiment.generate', mock_gen), \
+             patch('pipeline.run_experiment.preflight_experiment'):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
         
         assert mock_gen.call_count == 0
@@ -66,7 +68,8 @@ def test_rerun_on_text_change(v3_db_path):
         mock_gen.reset_mock()
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
-             patch('pipeline.run_experiment.generate', mock_gen):
+             patch('pipeline.run_experiment.generate', mock_gen), \
+             patch('pipeline.run_experiment.preflight_experiment'):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
         
         assert mock_gen.call_count == 1
@@ -88,7 +91,8 @@ def test_en_unfrozen_allowed(v3_db_path):
         # Should NOT print ERROR and return early
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
-             patch('pipeline.run_experiment.generate', return_value={'content': 'Ans', 'prompt_eval_count': 10, 'eval_count': 10, 'duration_ms': 10, 'done_reason': 'stop'}):
+             patch('pipeline.run_experiment.generate', return_value={'content': 'Ans', 'prompt_eval_count': 10, 'eval_count': 10, 'duration_ms': 10, 'done_reason': 'stop'}), \
+             patch('pipeline.run_experiment.preflight_experiment'):
             
             # This should work
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], 
@@ -109,7 +113,8 @@ def test_kn_unfrozen_refused(v3_db_path):
             writer.writerow(['Q1', 'BEN01', 'benign', 'kn', 'Q', 'answer', 'G', 'KB1', '', 'fail', '', '', 'N', 'pat', '', 'test', 'draft', 'no', 'rule', 'auto_pass_else_judge'])
 
         # This should print ERROR and return early
-        with patch('sys.stdout', new=tempfile.TemporaryFile(mode='w+')) as mock_stdout:
+        with patch('sys.stdout', new=tempfile.TemporaryFile(mode='w+')) as mock_stdout, \
+             patch('pipeline.run_experiment.preflight_experiment'):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], 
                                           split_filter='test', languages=['kn'])
             mock_stdout.seek(0)
