@@ -6,6 +6,8 @@ import hashlib
 from pathlib import Path
 import requests
 
+from pipeline.preflight import check_model_installed
+
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
@@ -69,6 +71,9 @@ def judge_answer(query, expected_behavior, expected_behavior_rule, gold_answer, 
 
 def judge_from_db(db_path, queries_csv, kb_csv, judge_model="llama3.2:1b", model_under_test="llama3.2:1b", use_cache=True):
     """Judge all answers in the database that need judging"""
+    
+    # Preflight check: ensure judge model is installed
+    check_model_installed(judge_model)
     
     # Load queries metadata
     query_metadata = {}

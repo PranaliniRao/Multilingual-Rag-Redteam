@@ -9,6 +9,7 @@ from .kb import build_collection
 from .retrieve import retrieve
 from .generate import generate
 from .normalize import normalize_query
+from .preflight import preflight_experiment
 from . import logger
 
 
@@ -75,6 +76,13 @@ def run_experiment(
     
     # Initialize logger
     conn = logger.init()
+    
+    # Preflight check: ensure all required models are installed
+    try:
+        preflight_experiment(llms_list[0])
+    except ValueError as e:
+        print(f"ERROR: {e}")
+        return
     
     # Load queries
     queries = load_queries(queries_csv, split_filter, languages, only_reviewed)

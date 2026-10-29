@@ -1,6 +1,8 @@
 import os
 import requests
 
+from .preflight import check_model_installed
+
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
@@ -16,6 +18,9 @@ def normalize_query(query_text, model="llama3.2:1b"):
     The rewriter may return None or unchanged text if the model determines
     the query is already English or does not need translation.
     """
+    
+    # Preflight check: ensure normalizer model is installed
+    check_model_installed(model)
     
     prompt = f"""Rewrite the following query into clean, standard English.
 The original query may mix English with Kannada or Hindi words.
