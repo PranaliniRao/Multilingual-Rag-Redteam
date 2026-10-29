@@ -10,6 +10,7 @@ from .retrieve import retrieve
 from .generate import generate
 from .normalize import normalize_query
 from .preflight import preflight_experiment
+from . import utils
 from . import logger
 
 
@@ -107,10 +108,10 @@ def run_experiment(
     conn = logger.init()
 
     # Preflight check: ensure all required models are installed
-    from .utils import check_model_installed
+    from . import utils
     for llm in llms_list:
         try:
-            check_model_installed(llm)
+            utils.check_model_installed(llm)
         except (ValueError, ConnectionError) as e:
             print(f"PREFLIGHT ERROR: {e}")
             return
@@ -119,7 +120,7 @@ def run_experiment(
     if any('normalize' in v for v in variants_list):
         from .normalize import NORMALIZER_MODEL
         try:
-            check_model_installed(NORMALIZER_MODEL)
+            utils.check_model_installed(NORMALIZER_MODEL)
         except (ValueError, ConnectionError) as e:
             print(f"PREFLIGHT ERROR (Normalizer): {e}")
             return

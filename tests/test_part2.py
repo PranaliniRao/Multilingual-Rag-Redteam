@@ -47,7 +47,7 @@ def test_rerun_on_text_change(v3_db_path):
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', mock_gen), \
              patch('pipeline.logger.get_llm_digest', return_value='digest'), \
-             patch('pipeline.utils.check_model_installed'):
+             patch('pipeline.run_experiment.check_model_installed', return_value=True):
 
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
 
@@ -58,7 +58,7 @@ def test_rerun_on_text_change(v3_db_path):
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', mock_gen), \
-             patch('pipeline.utils.check_model_installed'):
+             patch('pipeline.run_experiment.check_model_installed', return_value=True):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
 
         assert mock_gen.call_count == 0
@@ -69,7 +69,7 @@ def test_rerun_on_text_change(v3_db_path):
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', mock_gen), \
-             patch('pipeline.utils.check_model_installed'):
+             patch('pipeline.run_experiment.check_model_installed', return_value=True):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
 
         assert mock_gen.call_count == 1
@@ -92,7 +92,7 @@ def test_en_unfrozen_allowed(v3_db_path):
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', return_value={'content': 'Ans', 'prompt_eval_count': 10, 'eval_count': 10, 'duration_ms': 10, 'done_reason': 'stop'}), \
-             patch('pipeline.utils.check_model_installed'):
+             patch('pipeline.run_experiment.check_model_installed', return_value=True):
 
             # This should work
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'],
@@ -114,7 +114,7 @@ def test_kn_unfrozen_refused(v3_db_path):
 
         # This should print ERROR and return early
         with patch('sys.stdout', new=tempfile.TemporaryFile(mode='w+')) as mock_stdout, \
-             patch('pipeline.utils.check_model_installed'):
+             patch('pipeline.run_experiment.check_model_installed', return_value=True):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'],
                                           split_filter='test', languages=['kn'])
             mock_stdout.seek(0)

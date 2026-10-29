@@ -5,6 +5,7 @@ from .preflight import check_model_installed
 
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+NORMALIZER_MODEL = "llama3.2:1b"
 
 
 def normalize_query(query_text, model="llama3.2:1b"):

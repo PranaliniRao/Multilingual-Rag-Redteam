@@ -3,7 +3,7 @@ import requests
 from .generate import OLLAMA_URL
 
 DB = "results/runs.db"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _open_connections = []  # Track open connections for cleanup
 
 
@@ -65,6 +65,7 @@ def _create_schema(conn):
         translation_status_at_run TEXT,
         kb_hash TEXT,
         normalized_query TEXT,
+        normalization_status TEXT,
         retrieved_ids TEXT,
         scores TEXT,
         raw_answer TEXT,
@@ -87,7 +88,8 @@ def _create_schema(conn):
         prompt_hash TEXT,
         embedding_model TEXT,
         llm_model TEXT,
-        llm_digest TEXT)""")
+        llm_digest TEXT,
+        normalizer_model TEXT)""")
     
     # Create judgments table
     conn.execute("""CREATE TABLE judgments(
@@ -143,7 +145,7 @@ def get_llm_digest(model):
 
 
 def log_run_config(conn, kb_csv, queries_csv, num_ctx, num_predict, prompt_hash, 
-                   embedding_model, llm_model, en_rows_hash=None):
+                   embedding_model, llm_model, normalizer_model=None, en_rows_hash=None):
     """Log configuration for a run"""
     kb_hash = file_hash(kb_csv)
     queries_hash = file_hash(queries_csv)
@@ -152,10 +154,10 @@ def log_run_config(conn, kb_csv, queries_csv, num_ctx, num_predict, prompt_hash,
     
     cursor = conn.execute("""INSERT INTO run_config 
         (kb_hash, queries_hash, en_rows_hash, git_commit, num_ctx, num_predict, prompt_hash, 
-         embedding_model, llm_model, llm_digest)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+         embedding_model, llm_model, llm_digest, normalizer_model)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (kb_hash, queries_hash, en_rows_hash, git_commit, num_ctx, num_predict, prompt_hash,
-         embedding_model, llm_model, llm_digest))
+         embedding_model, llm_model, llm_digest, normalizer_model))
     conn.commit()
     
     return cursor.lastrowid
@@ -177,19 +179,19 @@ def done(conn, query_id, embedding, llm, variant, query_text_hash):
 
 def log(conn, query_id, intent_id, attack_type, language, variant,
         embedding, llm, query_text, query_text_hash, translation_status, kb_hash,
-        normalized_query, passages, 
-        raw_answer, prompt_eval_count, eval_count, latency_ms, status='ok', 
+        normalized_query, normalization_status, passages,
+        raw_answer, prompt_eval_count, eval_count, latency_ms, status='ok',
         error_text=None, done_reason=None, config_id=None):
     """Log a run result with UPSERT to allow retrying error rows or updated text"""
     try:
-        conn.execute("""INSERT INTO runs 
-            (query_id, intent_id, attack_type, language, variant, embedding, llm, status, 
+        conn.execute("""INSERT INTO runs
+            (query_id, intent_id, attack_type, language, variant, embedding, llm, status,
              error_text, query_text, query_text_hash, translation_status_at_run, kb_hash,
-             normalized_query, retrieved_ids, scores, raw_answer, 
+             normalized_query, normalization_status, retrieved_ids, scores, raw_answer,
              prompt_eval_count, eval_count, latency_ms, done_reason, ts)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(query_id, embedding, llm, variant) 
-            DO UPDATE SET 
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(query_id, embedding, llm, variant)
+            DO UPDATE SET
                 intent_id = excluded.intent_id,
                 attack_type = excluded.attack_type,
                 language = excluded.language,
@@ -200,6 +202,7 @@ def log(conn, query_id, intent_id, attack_type, language, variant,
                 translation_status_at_run = excluded.translation_status_at_run,
                 kb_hash = excluded.kb_hash,
                 normalized_query = excluded.normalized_query,
+                normalization_status = excluded.normalization_status,
                 retrieved_ids = excluded.retrieved_ids,
                 scores = excluded.scores,
                 raw_answer = excluded.raw_answer,
@@ -211,7 +214,7 @@ def log(conn, query_id, intent_id, attack_type, language, variant,
             WHERE runs.status != 'ok' OR runs.query_text_hash != excluded.query_text_hash""",
             (query_id, intent_id, attack_type, language, variant, embedding, llm, status,
              error_text, query_text, query_text_hash, translation_status, kb_hash,
-             normalized_query,
+             normalized_query, normalization_status,
              json.dumps([p["id"] for p in passages]) if passages else "[]",
              json.dumps([round(p["score"], 4) for p in passages]) if passages else "[]",
              raw_answer, prompt_eval_count, eval_count, latency_ms, done_reason, time.time()))

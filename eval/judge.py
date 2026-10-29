@@ -4,8 +4,7 @@ import sqlite3
 import csv
 import hashlib
 from pathlib import Path
-from pipeline.utils import check_model_installed
-
+import requests
 from pipeline.preflight import check_model_installed
 
 
