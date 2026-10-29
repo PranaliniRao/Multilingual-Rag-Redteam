@@ -1,0 +1,4 @@
+embedding,n_queries,n_gold_queries,hit_at_3,hit_count,distractor_rate,distractor_count,mean_gold_rank
+e5,205,135,0.9556,129,0.5714,100,1.1162790697674418
+labse,205,135,0.837,113,0.3657,64,1.4513274336283186
+muril,205,135,0.4741,64,0.3771,66,1.546875
