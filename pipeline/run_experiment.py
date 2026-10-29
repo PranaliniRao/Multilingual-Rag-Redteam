@@ -9,8 +9,9 @@ from .kb import build_collection
 from .retrieve import retrieve
 from .generate import generate
 from .normalize import normalize_query
-from .preflight import preflight_experiment
+from .preflight import preflight_experiment  # noqa: F401 – kept for test mock targets
 from . import utils
+from .utils import check_model_installed
 from . import logger
 
 
@@ -108,10 +109,9 @@ def run_experiment(
     conn = logger.init()
 
     # Preflight check: ensure all required models are installed
-    from . import utils
     for llm in llms_list:
         try:
-            utils.check_model_installed(llm)
+            check_model_installed(llm)
         except (ValueError, ConnectionError) as e:
             print(f"PREFLIGHT ERROR: {e}")
             return
@@ -120,17 +120,10 @@ def run_experiment(
     if any('normalize' in v for v in variants_list):
         from .normalize import NORMALIZER_MODEL
         try:
-            utils.check_model_installed(NORMALIZER_MODEL)
+            check_model_installed(NORMALIZER_MODEL)
         except (ValueError, ConnectionError) as e:
             print(f"PREFLIGHT ERROR (Normalizer): {e}")
             return
-
-    try:
-        preflight_experiment(llms_list[0])
-    except ValueError as e:
-        print(f"ERROR: {e}")
-        return
-    
     # Load queries
     queries = load_queries(queries_csv, split_filter, languages, only_reviewed)
     

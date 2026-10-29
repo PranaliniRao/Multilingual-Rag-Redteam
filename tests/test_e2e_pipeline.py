@@ -78,6 +78,7 @@ def test_end_to_end_pipeline(tiny_dataset, tmp_path):
              patch('pipeline.run_experiment.retrieve', return_value=[{'id': 'KB01', 'text': '...', 'score': 0.9}]), \
              patch('pipeline.run_experiment.generate', mock_gen), \
              patch('pipeline.logger.get_llm_digest', return_value='digest'), \
+             patch('pipeline.run_experiment.check_model_installed', return_value=True), \
              patch('pipeline.run_experiment.preflight_experiment'):
             
             run_experiment.run_experiment(

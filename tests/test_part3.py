@@ -27,6 +27,7 @@ def test_split_test_refused_unfrozen():
             
         with patch('pipeline.run_experiment.Path.exists', return_value=False), \
              patch('sys.stdout', new=tempfile.TemporaryFile(mode='w+')) as mock_stdout, \
+             patch('pipeline.run_experiment.check_model_installed', return_value=True), \
              patch('pipeline.run_experiment.preflight_experiment'):
             
             # Should be refused even with dry_run=True
