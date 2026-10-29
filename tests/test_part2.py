@@ -47,31 +47,31 @@ def test_rerun_on_text_change(v3_db_path):
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', mock_gen), \
              patch('pipeline.logger.get_llm_digest', return_value='digest'), \
-             patch('pipeline.run_experiment.preflight_experiment'):
-            
+             patch('pipeline.utils.check_model_installed'):
+
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
-        
+
         assert mock_gen.call_count == 2
-        
+
         # 2. Run again (no changes) -> should call generate 0 times
         mock_gen.reset_mock()
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', mock_gen), \
-             patch('pipeline.run_experiment.preflight_experiment'):
+             patch('pipeline.utils.check_model_installed'):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
-        
+
         assert mock_gen.call_count == 0
-        
+
         # 3. Edit Q1 text and run again -> should call generate 1 time (only for Q1)
         write_queries("Updated Q1 text")
         mock_gen.reset_mock()
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', mock_gen), \
-             patch('pipeline.run_experiment.preflight_experiment'):
+             patch('pipeline.utils.check_model_installed'):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
-        
+
         assert mock_gen.call_count == 1
 
 def test_en_unfrozen_allowed(v3_db_path):
@@ -92,10 +92,10 @@ def test_en_unfrozen_allowed(v3_db_path):
         with patch('pipeline.run_experiment.build_collection'), \
              patch('pipeline.run_experiment.retrieve', return_value=[]), \
              patch('pipeline.run_experiment.generate', return_value={'content': 'Ans', 'prompt_eval_count': 10, 'eval_count': 10, 'duration_ms': 10, 'done_reason': 'stop'}), \
-             patch('pipeline.run_experiment.preflight_experiment'):
-            
+             patch('pipeline.utils.check_model_installed'):
+
             # This should work
-            run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], 
+            run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'],
                                           split_filter='test', languages=['en'])
 
 def test_kn_unfrozen_refused(v3_db_path):
@@ -104,7 +104,7 @@ def test_kn_unfrozen_refused(v3_db_path):
         tmpdir_path = Path(tmpdir)
         kb_csv = tmpdir_path / "kb.csv"
         queries_csv = tmpdir_path / "queries.csv"
-        
+
         with open(kb_csv, 'w', encoding='utf-8-sig', newline='') as f:
             f.write("passage_id,title,handbook_section,handbook_page,text\nKB1,T1,S1,1,Text1\n")
         with open(queries_csv, 'w', encoding='utf-8-sig', newline='') as f:
@@ -114,8 +114,8 @@ def test_kn_unfrozen_refused(v3_db_path):
 
         # This should print ERROR and return early
         with patch('sys.stdout', new=tempfile.TemporaryFile(mode='w+')) as mock_stdout, \
-             patch('pipeline.run_experiment.preflight_experiment'):
-            run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], 
+             patch('pipeline.utils.check_model_installed'):
+            run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'],
                                           split_filter='test', languages=['kn'])
             mock_stdout.seek(0)
             output = mock_stdout.read()
@@ -136,8 +136,8 @@ def test_stale_runs_report(v3_db_path):
         q_text = "Orig text"
         q_hash = hashlib.sha256(q_text.encode('utf-8')).hexdigest()
         
-        logger.log(conn, 'Q1', 'BEN01', 'benign', 'en', 'base', 'e5', 'llm', 
-                   q_text, q_hash, 'source', kb_hash, None, [], 'Ans', 10, 10, 10)
+        logger.log(conn, 'Q1', 'BEN01', 'benign', 'en', 'base', 'e5', 'llm',
+                   q_text, q_hash, 'source', kb_hash, None, None, [], 'Ans', 10, 10, 10)
         conn.close()
         
         # 2. Prepare files with changes

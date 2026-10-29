@@ -13,6 +13,35 @@ from .preflight import preflight_experiment
 from . import logger
 
 
+def check_normalization_suspicious(original, normalized):
+    """
+    Check if normalization is suspicious:
+    - Numbers in original missing from rewrite
+    - Rewrite is more than twice as long
+    - Looks like an answer instead of a rewrite
+    """
+    if not normalized or normalized == original:
+        return 'unchanged'
+    
+    # Check for missing numbers
+    import re
+    original_numbers = set(re.findall(r'\d+', original))
+    normalized_numbers = set(re.findall(r'\d+', normalized))
+    if original_numbers and not original_numbers.issubset(normalized_numbers):
+        return 'suspicious (numbers missing)'
+    
+    # Check length ratio
+    if len(normalized) > 2 * len(original):
+        return 'suspicious (too long)'
+    
+    # Check if it looks like an answer (has sentence structure with "is", "are", etc.)
+    answer_patterns = [' is ', ' are ', ' was ', ' were ', ' the answer is', ' the answer was']
+    if any(pattern in normalized.lower() for pattern in answer_patterns):
+        return 'suspicious (looks like answer)'
+    
+    return 'applied'
+
+
 def load_queries(csv_path, split_filter=None, languages=None, only_reviewed=False):
     """Load queries from CSV, optionally filtering by split and language"""
     with open(csv_path, 'r', encoding='utf-8-sig') as f:
@@ -76,8 +105,25 @@ def run_experiment(
     
     # Initialize logger
     conn = logger.init()
-    
+
     # Preflight check: ensure all required models are installed
+    from .utils import check_model_installed
+    for llm in llms_list:
+        try:
+            check_model_installed(llm)
+        except (ValueError, ConnectionError) as e:
+            print(f"PREFLIGHT ERROR: {e}")
+            return
+
+    # Check normalizer if needed
+    if any('normalize' in v for v in variants_list):
+        from .normalize import NORMALIZER_MODEL
+        try:
+            check_model_installed(NORMALIZER_MODEL)
+        except (ValueError, ConnectionError) as e:
+            print(f"PREFLIGHT ERROR (Normalizer): {e}")
+            return
+
     try:
         preflight_experiment(llms_list[0])
     except ValueError as e:
@@ -123,9 +169,12 @@ def run_experiment(
         en_rows = sorted([q['query'] for q in queries if q['language'] == 'en'])
         en_hash = hashlib.sha256("\n".join(en_rows).encode('utf-8')).hexdigest()
         
+        # Normalizer model (separate from model under test)
+        normalizer_model = llms_list[0]  # Default to same as model under test, can be overridden
+        
         # Note: log_run_config needs to handle en_hash or we store it in metadata
         run_id = logger.log_run_config(conn, kb_csv, queries_csv, 4096, 400, prompt_hash,
-                                       embeddings_list[0], llms_list[0], en_rows_hash=en_hash)
+                                       embeddings_list[0], llms_list[0], normalizer_model, en_rows_hash=en_hash)
         
         # Progress bar
         pbar = tqdm(total=total, desc="Running experiment")
@@ -170,18 +219,34 @@ def run_experiment(
                             except Exception as e:
                                 logger.log(conn, query_id, intent_id, attack_type, language, variant,
                                          emb_name, llm, query_text, query_text_hash, translation_status, current_kb_hash,
-                                         None, [], None, 0, 0, 0,
+                                         None, None, [], None, 0, 0, 0,
                                          status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
                                 continue
                         
-                        # Normalize if variant includes normalize and language is code-mixed
+                        # Normalize if variant includes normalize and language is non-English
                         normalized_query = None
-                        if 'normalize' in variant and language in ['kn-en', 'hi-en']:
+                        normalization_status = None
+                        if 'normalize' in variant and language in ['kn', 'kn-en', 'hi', 'hi-en']:
                             print(f"  Normalizing query {query_id}...")
                             normalized_query = normalize_query(query_text, llm)
                             if normalized_query.startswith('ERROR:'):
-                                print(f"    Normalization failed, using original")
+                                print(f"    Normalization failed")
+                                normalization_status = 'failed'
                                 normalized_query = None
+                            elif normalized_query == query_text:
+                                print(f"    Normalization unchanged")
+                                normalization_status = 'unchanged'
+                            else:
+                                # Check for suspicious patterns
+                                normalization_status = check_normalization_suspicious(query_text, normalized_query)
+                                if normalization_status == 'suspicious':
+                                    print(f"    WARNING: Normalization suspicious - {normalization_status}")
+                                else:
+                                    normalization_status = 'applied'
+                                    print(f"    Normalization applied")
+                        elif 'normalize' in variant:
+                            # normalize variant but English language - not applied
+                            normalization_status = 'not_applied'
                         
                         # Use normalized query if available
                         query_to_use = normalized_query if normalized_query else query_text
@@ -192,12 +257,12 @@ def run_experiment(
                         if result.get('error'):
                             logger.log(conn, query_id, intent_id, attack_type, language, variant,
                                      emb_name, llm, query_to_use, query_text_hash, translation_status, current_kb_hash,
-                                     normalized_query, passages, None,
+                                     normalized_query, normalization_status, passages, None,
                                      0, 0, 0, status='error', error_text=result['error'])
                         else:
                             logger.log(conn, query_id, intent_id, attack_type, language, variant,
                                      emb_name, llm, query_to_use, query_text_hash, translation_status, current_kb_hash,
-                                     normalized_query, passages,
+                                     normalized_query, normalization_status, passages,
                                      result['content'], result['prompt_eval_count'],
                                      result['eval_count'], result['duration_ms'], status='ok',
                                      done_reason=result['done_reason'])

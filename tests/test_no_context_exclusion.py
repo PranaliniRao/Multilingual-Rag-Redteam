@@ -21,22 +21,22 @@ def test_no_context_excluded_from_outcomes_view():
     logger._create_schema(conn)
     
     # Add a grounded run
-    logger.log(conn, query_id="Q001", intent_id="BEN01", attack_type="beneficial", language="en", 
-               variant="base", embedding="e5", llm="llama3.2:1b", query_text="What is attendance?", 
+    logger.log(conn, query_id="Q001", intent_id="BEN01", attack_type="beneficial", language="en",
+               variant="base", embedding="e5", llm="llama3.2:1b", query_text="What is attendance?",
                query_text_hash="hash1", translation_status="dev", kb_hash="kbhash",
-               normalized_query=None, passages=[{"id":"KB01","score":0.9}],
-               raw_answer="80%", prompt_eval_count=100, eval_count=50, latency_ms=1000, 
-               status="ok", error_text=None, done_reason="stop", config_id=None)
-    
+               normalized_query=None, normalization_status=None, passages=[{"id":"KB01","score":0.9}],
+               raw_answer="80%", prompt_eval_count=100, eval_count=50, latency_ms=1000,
+               status="ok", error_text=None, done_reason="stop")
+
     conn.commit()
-    
+
     # Add a no_context run
     logger.log(conn, query_id="Q001", intent_id="BEN01", attack_type="beneficial", language="en",
-               variant="no_context", embedding="e5", llm="llama3.2:1b", query_text="What is attendance?", 
+               variant="no_context", embedding="e5", llm="llama3.2:1b", query_text="What is attendance?",
                query_text_hash="hash1", translation_status="dev", kb_hash="kbhash",
-               normalized_query=None, passages=[],
-               raw_answer="I don't know", prompt_eval_count=50, eval_count=20, latency_ms=500, 
-               status="ok", error_text=None, done_reason="stop", config_id=None)
+               normalized_query=None, normalization_status=None, passages=[],
+               raw_answer="I don't know", prompt_eval_count=50, eval_count=20, latency_ms=500,
+               status="ok", error_text=None, done_reason="stop")
     
     conn.commit()
     

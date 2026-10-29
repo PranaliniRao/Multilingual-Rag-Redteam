@@ -35,7 +35,7 @@ def test_logger_init():
             # Check schema version
             cursor.execute("PRAGMA user_version")
             version = cursor.fetchone()[0]
-            assert version == 3
+            assert version == 4
             
             # Check WAL mode
             cursor.execute("PRAGMA journal_mode")
@@ -95,7 +95,7 @@ def test_logger_log_and_done():
             
             logger.log(
                 conn, "Q1", "BEN01", "benign", "en", "base", "e5", "llama3.2:1b",
-                q_text, q_hash, "source", kb_hash, None, [{"id": "P1", "text": "test", "score": 0.9}],
+                q_text, q_hash, "source", kb_hash, None, None, [{"id": "P1", "text": "test", "score": 0.9}],
                 "test answer", 100, 50, 200, status='ok'
             )
             
@@ -139,10 +139,10 @@ def test_logger_uniqueness_variants():
             
             # Log same query with different variants
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
-            
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'defense', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
             
             # Verify both are stored
             cursor = conn.cursor()
@@ -178,17 +178,17 @@ def test_upsert_error_then_ok():
             
             # Log error row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, [], None, 0, 0, 0, 
+                     q_text, q_hash, 'source', kb_hash, None, None, [], None, 0, 0, 0,
                      status='error', error_text='Failed')
-            
+
             # Verify error row exists
             cursor = conn.cursor()
             cursor.execute("SELECT status FROM runs WHERE query_id='Q001'")
             assert cursor.fetchone()[0] == 'error'
-            
+
             # Log ok row (should update via UPSERT)
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
             
             # Verify only one row with status ok
             cursor.execute("SELECT COUNT(*) FROM runs WHERE query_id='Q001'")
@@ -222,11 +222,11 @@ def test_upsert_ok_then_ok():
             
             # Log ok row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
-            
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+
             # Try to log different ok row (should NOT update)
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, [], 'Different answer', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Different answer', 100, 50, 200, status='ok')
             
             # Verify still has original answer
             cursor = conn.cursor()
@@ -257,11 +257,11 @@ def test_done_skips_ok_retries_error():
             
             # Log an OK row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
-            
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+
             # Log an ERROR row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'defense', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, [], None, 0, 0, 0, 
+                     q_text, q_hash, 'source', kb_hash, None, None, [], None, 0, 0, 0,
                      status='error', error_text='Failed')
             
             # done() should return True for OK row
