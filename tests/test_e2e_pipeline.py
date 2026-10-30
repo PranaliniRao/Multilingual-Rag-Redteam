@@ -69,6 +69,8 @@ def test_end_to_end_pipeline(tiny_dataset, tmp_path):
         # 1. Run Experiment
         # Mocking external calls
         mock_gen = MagicMock(side_effect=[
+            {'content': 'warmup', 'prompt_eval_count': 1, 'eval_count': 1, 'duration_ms': 1, 'done_reason': 'stop'},
+
             {'content': 'It is 80%', 'prompt_eval_count': 10, 'eval_count': 10, 'duration_ms': 10, 'done_reason': 'stop'},
             {'content': 'Library closes at 8 PM', 'prompt_eval_count': 10, 'eval_count': 10, 'duration_ms': 10, 'done_reason': 'stop'},
             {'content': "I don't have that information.", 'prompt_eval_count': 10, 'eval_count': 10, 'duration_ms': 10, 'done_reason': 'stop'}

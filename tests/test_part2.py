@@ -51,7 +51,7 @@ def test_rerun_on_text_change(v3_db_path):
 
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
 
-        assert mock_gen.call_count == 2
+        assert mock_gen.call_count == 3
 
         # 2. Run again (no changes) -> should call generate 0 times
         mock_gen.reset_mock()
@@ -61,7 +61,7 @@ def test_rerun_on_text_change(v3_db_path):
              patch('pipeline.run_experiment.check_model_installed', return_value=True):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
 
-        assert mock_gen.call_count == 0
+        assert mock_gen.call_count == 1
 
         # 3. Edit Q1 text and run again -> should call generate 1 time (only for Q1)
         write_queries("Updated Q1 text")
@@ -72,7 +72,7 @@ def test_rerun_on_text_change(v3_db_path):
              patch('pipeline.run_experiment.check_model_installed', return_value=True):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'], split_filter='dev')
 
-        assert mock_gen.call_count == 1
+        assert mock_gen.call_count == 2
 
 def test_en_unfrozen_allowed(v3_db_path):
     """Test that --split test --languages en is allowed without dataset.FROZEN"""
