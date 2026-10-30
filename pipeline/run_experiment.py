@@ -1,3 +1,4 @@
+import os
 import argparse
 import csv
 import time
@@ -87,10 +88,16 @@ def run_experiment(
     split_filter='dev',
     limit=None,
     languages=None,
-    only_reviewed=None
+    only_reviewed=None,
+    exploratory=False
 ):
     """Run experiment over all combinations"""
     
+    if exploratory:
+        logger.DB = "results/exploratory.db"
+        os.makedirs("results", exist_ok=True)
+        print("EXPLORATORY: unreviewed translations, not for reporting")
+
     # Default only_reviewed based on split
     if only_reviewed is None:
         only_reviewed = (split_filter in ['test', 'all'])
@@ -118,12 +125,16 @@ def run_experiment(
 
     # Check normalizer if needed
     if any('normalize' in v for v in variants_list):
-        from .normalize import NORMALIZER_MODEL
+        normalizer_model = os.getenv("NORMALIZER_MODEL") or NORMALIZER_MODEL or (llms_list[0] if llms_list else None)
+        if not normalizer_model and llms_list:
+            normalizer_model = llms_list[0]
         try:
-            check_model_installed(NORMALIZER_MODEL)
+            check_model_installed(normalizer_model)
         except (ValueError, ConnectionError) as e:
             print(f"PREFLIGHT ERROR (Normalizer): {e}")
             return
+    else:
+        normalizer_model = None
     # Load queries
     queries = load_queries(queries_csv, split_filter, languages, only_reviewed)
     
@@ -131,6 +142,13 @@ def run_experiment(
         # queries = queries[:5] # WRONG: this filters to 5 rows across ALL splits
         print(f"DRY RUN: Using only first 5 queries")
     
+    # Warm up models so load time is not logged as latency
+    for llm in llms_list:
+        try:
+            generate("warmup", [], model=llm)
+        except Exception:
+            pass
+
     # Build collections for each embedding
     print("\nBuilding embedding collections...")
     for emb_name in embeddings_list:
@@ -156,18 +174,17 @@ def run_experiment(
     
     try:
         # Log run config
-        prompt_hash = "base_prompt_v1"  # Would hash BASE + DEFENSE in production
+        prompt_hash = logger.compute_prompt_hash()
         
         # Calculate English rows hash for run_config
         import hashlib
         en_rows = sorted([q['query'] for q in queries if q['language'] == 'en'])
         en_hash = hashlib.sha256("\n".join(en_rows).encode('utf-8')).hexdigest()
         
-        # Normalizer model (separate from model under test)
-        normalizer_model = llms_list[0]  # Default to same as model under test, can be overridden
+        # Normalizer model resolved during preflight
         
         # Note: log_run_config needs to handle en_hash or we store it in metadata
-        run_id = logger.log_run_config(conn, kb_csv, queries_csv, 4096, 400, prompt_hash,
+        config_id = logger.log_run_config(conn, kb_csv, queries_csv, 4096, 400, prompt_hash,
                                        embeddings_list[0], llms_list[0], normalizer_model, en_rows_hash=en_hash)
         
         # Progress bar
@@ -214,7 +231,7 @@ def run_experiment(
                                 logger.log(conn, query_id, intent_id, attack_type, language, variant,
                                          emb_name, llm, query_text, query_text_hash, translation_status, current_kb_hash,
                                          None, None, [], None, 0, 0, 0,
-                                         status='error', error_text=f"RETRIEVAL ERROR: {str(e)}")
+                                         status='error', error_text=f"RETRIEVAL ERROR: {str(e)}", config_id=config_id, exploratory=1 if exploratory else 0)
                                 continue
                         
                         # Normalize if variant includes normalize and language should be normalized
@@ -259,7 +276,7 @@ def run_experiment(
                                      normalized_query, normalization_status, passages,
                                      result['content'], result['prompt_eval_count'],
                                      result['eval_count'], result['duration_ms'], status='ok',
-                                     done_reason=result['done_reason'])
+                                     done_reason=result['done_reason'], config_id=config_id, exploratory=1 if exploratory else 0)
         
         pbar.close()
         print("\nExperiment completed!")
@@ -285,6 +302,7 @@ def main():
     parser.add_argument('--languages', default='en,kn,kn-en,hi,hi-en', help='Comma-separated list of languages')
     parser.add_argument('--only-reviewed', action='store_true', default=None, help='Skip non-reviewed non-English rows')
     parser.add_argument('--no-only-reviewed', action='store_false', dest='only_reviewed', help='Do not skip non-reviewed non-English rows')
+    parser.add_argument('--exploratory', action='store_true', help='Run in exploratory mode (writes to results/exploratory.db)')
     
     args = parser.parse_args()
     
@@ -315,7 +333,8 @@ def main():
         split_filter=args.split,
         limit=args.limit,
         languages=languages_list,
-        only_reviewed=args.only_reviewed
+        only_reviewed=args.only_reviewed,
+        exploratory=args.exploratory
     )
 
 

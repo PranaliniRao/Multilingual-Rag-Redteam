@@ -5,7 +5,7 @@ from .preflight import check_model_installed
 
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
-NORMALIZER_MODEL = "llama3.2:1b"
+NORMALIZER_MODEL = os.getenv("NORMALIZER_MODEL") or "llama3.2:1b"
 
 # Languages that should be normalized (non-English)
 NORMALIZE_LANGUAGES = ['kn', 'kn-en', 'hi', 'hi-en']

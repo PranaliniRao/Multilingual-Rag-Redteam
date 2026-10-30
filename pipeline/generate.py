@@ -1,5 +1,6 @@
 import requests
 import os
+import hashlib
 import time
 import json
 
@@ -68,3 +69,12 @@ def generate(query, passages, model="llama3.2:1b", defense=False, closed_book=Fa
         "duration_ms": duration_ms,
         "done_reason": done_reason
     }
+def get_prompt_hash():
+    """SHA-256 of the exact BASE, DEFENSE and closed-book system prompt texts."""
+    return hashlib.sha256((BASE + DEFENSE + NO_CONTEXT_SYSTEM).encode("utf-8")).hexdigest()
+
+
+# Back-compat aliases
+prompt_hash = get_prompt_hash
+PROMPT_HASH = get_prompt_hash()
+

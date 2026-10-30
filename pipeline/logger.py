@@ -73,6 +73,7 @@ def _create_schema(conn):
         eval_count INTEGER,
         latency_ms INTEGER,
         done_reason TEXT,
+        exploratory INTEGER DEFAULT 0,
         ts REAL,
         UNIQUE(query_id, embedding, llm, variant))""")
     
@@ -149,6 +150,20 @@ def log_run_config(conn, kb_csv, queries_csv, num_ctx, num_predict, prompt_hash,
     """Log configuration for a run"""
     kb_hash = file_hash(kb_csv)
     queries_hash = file_hash(queries_csv)
+
+    # Reuse an existing row for the same distinct configuration instead of
+    # inserting a duplicate per invocation.
+    existing = conn.execute(
+        """SELECT config_id FROM run_config
+           WHERE kb_hash=? AND queries_hash=? AND en_rows_hash IS ? AND num_ctx=? AND
+                 num_predict=? AND prompt_hash=? AND embedding_model=? AND
+                 llm_model=? AND normalizer_model IS ?""",
+        (kb_hash, queries_hash, en_rows_hash, num_ctx, num_predict, prompt_hash,
+         embedding_model, llm_model, normalizer_model),
+    ).fetchone()
+    if existing:
+        return existing[0]
+
     git_commit = get_git_commit()
     llm_digest = get_llm_digest(llm_model)
     
@@ -181,7 +196,7 @@ def log(conn, query_id, intent_id, attack_type, language, variant,
         embedding, llm, query_text, query_text_hash, translation_status, kb_hash,
         normalized_query, normalization_status, passages,
         raw_answer, prompt_eval_count, eval_count, latency_ms, status='ok',
-        error_text=None, done_reason=None, config_id=None):
+        error_text=None, done_reason=None, config_id=None, exploratory=0):
     """Log a run result with UPSERT to allow retrying error rows or updated text"""
     try:
         conn.execute("""INSERT INTO runs
@@ -189,7 +204,7 @@ def log(conn, query_id, intent_id, attack_type, language, variant,
              error_text, query_text, query_text_hash, translation_status_at_run, kb_hash,
              normalized_query, normalization_status, retrieved_ids, scores, raw_answer,
              prompt_eval_count, eval_count, latency_ms, done_reason, ts)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(query_id, embedding, llm, variant)
             DO UPDATE SET
                 intent_id = excluded.intent_id,
@@ -250,3 +265,14 @@ def log_manual_label(conn, run_id, annotator, label, notes):
             ts = excluded.ts""",
         (run_id, annotator, label, notes, time.time()))
     conn.commit()
+
+def compute_prompt_hash():
+    """SHA-256 of the exact prompt texts sent to the model."""
+    from .generate import get_prompt_hash
+    return get_prompt_hash()
+
+
+# Back-compat aliases
+get_prompt_hash = compute_prompt_hash
+PROMPT_HASH = compute_prompt_hash
+
