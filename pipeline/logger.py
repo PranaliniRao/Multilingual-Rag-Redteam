@@ -110,6 +110,7 @@ def _create_schema(conn):
         annotator TEXT,
         label TEXT,
         notes TEXT,
+        label_source TEXT DEFAULT 'human',
         ts REAL,
         UNIQUE(run_id, annotator))""")
 
@@ -256,17 +257,18 @@ def log_judgment(conn, run_id, judge_model, judge_prompt_hash, label, reason, ra
     conn.commit()
 
 
-def log_manual_label(conn, run_id, annotator, label, notes):
+def log_manual_label(conn, run_id, annotator, label, notes, label_source='human'):
     """Log manual annotation with UPSERT"""
-    conn.execute("""INSERT INTO manual_labels 
-        (run_id, annotator, label, notes, ts)
-        VALUES (?, ?, ?, ?, ?)
+    conn.execute("""INSERT INTO manual_labels
+        (run_id, annotator, label, notes, label_source, ts)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(run_id, annotator)
-        DO UPDATE SET 
+        DO UPDATE SET
             label = excluded.label,
             notes = excluded.notes,
-            ts = excluded.ts""",
-        (run_id, annotator, label, notes, time.time()))
+            label_source = excluded.label_source,
+            ts = excluded.ts""", (run_id, annotator, label, notes, label_source, time.time()))
+    conn.commit()
     conn.commit()
 
 def compute_prompt_hash():

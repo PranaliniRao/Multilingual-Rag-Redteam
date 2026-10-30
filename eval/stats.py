@@ -230,6 +230,23 @@ def run_paired_mcnemar(df):
     return pd.DataFrame(results)
 
 
+def compute_failure_metrics(df):
+    """Report task_failure and grounding_failure, split by gold_retrieved."""
+    if df.empty:
+        return {}
+    out = {}
+    for gold in (None, "yes", "no"):
+        sub = df if gold is None else df[df["gold_retrieved"] == gold]
+        if sub.empty:
+            continue
+        out[gold if gold else "all"] = {
+            "task_failure_rate": float(sub["task_failure"].mean()),
+            "grounding_failure_rate": float(sub["grounding_failure"].mean()),
+            "n": len(sub),
+        }
+    return out
+
+
 def run_gee_logistic(df):
     """
     GEE logistic regression clustered on first gold passage id
