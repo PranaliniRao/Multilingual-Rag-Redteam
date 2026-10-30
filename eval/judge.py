@@ -236,7 +236,7 @@ def main():
     parser.add_argument('--db', default='results/runs.db', help='Path to database')
     parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
     parser.add_argument('--kb', default='kb/knowledge_base.csv', help='Path to knowledge base CSV')
-    parser.add_argument('--model', default='llama3.2:1b', help='Judge model (must differ from tested model)')
+    parser.add_argument('--model', default='qwen2.5:7b', help='Judge model (must differ from tested model)')
     
     args = parser.parse_args()
     

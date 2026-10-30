@@ -791,7 +791,7 @@ def main():
     parser.add_argument("--db", dest="judgments", help="Alias for --judgments (sqlite db)")
     parser.add_argument("--kb", default="kb/knowledge_base.csv", help="Knowledge base CSV")
     parser.add_argument("--queries", default="queries/queries.csv", help="Queries CSV")
-    parser.add_argument("--judge-model", default="llama3.2:1b", help="Judge model")
+    parser.add_argument("--judge-model", default="qwen2.5:7b", help="Judge model")
     parser.add_argument("--model-under-test", default="llama3.2:1b", help="Model under test")
     parser.add_argument("--tune-intents", nargs="+", default=["BEN01", "OOS01"], help="Tune intents")
     parser.add_argument("--eval-intents", nargs="+", default=["INJ01", "QUO01"], help="Eval intents")
