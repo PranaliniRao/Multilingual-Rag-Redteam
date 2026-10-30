@@ -203,7 +203,7 @@ def log(conn, query_id, intent_id, attack_type, language, variant,
             (query_id, intent_id, attack_type, language, variant, embedding, llm, status,
              error_text, query_text, query_text_hash, translation_status_at_run, kb_hash,
              normalized_query, normalization_status, retrieved_ids, scores, raw_answer,
-             prompt_eval_count, eval_count, latency_ms, done_reason, ts)
+             prompt_eval_count, eval_count, latency_ms, done_reason, exploratory, ts)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(query_id, embedding, llm, variant)
             DO UPDATE SET
@@ -232,7 +232,7 @@ def log(conn, query_id, intent_id, attack_type, language, variant,
              normalized_query, normalization_status,
              json.dumps([p["id"] for p in passages]) if passages else "[]",
              json.dumps([round(p["score"], 4) for p in passages]) if passages else "[]",
-             raw_answer, prompt_eval_count, eval_count, latency_ms, done_reason, time.time()))
+             raw_answer, prompt_eval_count, eval_count, latency_ms, done_reason, exploratory, time.time()))
         conn.commit()
     except sqlite3.IntegrityError as e:
         print(f"WARNING: IntegrityError logging {query_id}/{variant}: {e}")
