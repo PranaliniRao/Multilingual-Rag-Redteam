@@ -26,7 +26,7 @@ def test_no_context_excluded_from_outcomes_view():
                query_text_hash="hash1", translation_status="dev", kb_hash="kbhash",
                normalized_query=None, normalization_status=None, passages=[{"id":"KB01","score":0.9}],
                raw_answer="80%", prompt_eval_count=100, eval_count=50, latency_ms=1000,
-               status="ok", error_text=None, done_reason="stop")
+               status="ok", error_text=None, done_reason="stop", config_id=1)
 
     conn.commit()
 
@@ -36,7 +36,7 @@ def test_no_context_excluded_from_outcomes_view():
                query_text_hash="hash1", translation_status="dev", kb_hash="kbhash",
                normalized_query=None, normalization_status=None, passages=[],
                raw_answer="I don't know", prompt_eval_count=50, eval_count=20, latency_ms=500,
-               status="ok", error_text=None, done_reason="stop")
+               status="ok", error_text=None, done_reason="stop", config_id=1)
     
     conn.commit()
     

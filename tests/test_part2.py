@@ -137,7 +137,7 @@ def test_stale_runs_report(v3_db_path):
         q_hash = hashlib.sha256(q_text.encode('utf-8')).hexdigest()
         
         logger.log(conn, 'Q1', 'BEN01', 'benign', 'en', 'base', 'e5', 'llm',
-                   q_text, q_hash, 'source', kb_hash, None, None, [], 'Ans', 10, 10, 10)
+                   q_text, q_hash, 'source', kb_hash, None, None, [], 'Ans', 10, 10, 10, config_id=1)
         conn.close()
         
         # 2. Prepare files with changes
