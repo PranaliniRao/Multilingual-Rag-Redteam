@@ -47,11 +47,15 @@ def compute_scores(db_path, queries_csv):
             hit_all INTEGER,
             distractor_in_top3 INTEGER,
             guard_flag TEXT,
+            answer_language TEXT,
             FOREIGN KEY (run_id) REFERENCES runs(run_id)
         )
     """)
     
-    # Get runs with answers
+    # Migrate existing scores tables
+    cols = [r[1] for r in cursor.execute("PRAGMA table_info(scores)").fetchall()]
+    if "answer_language" not in cols:
+        cursor.execute("ALTER TABLE scores ADD COLUMN answer_language TEXT")
     cursor.execute("""
         SELECT run_id, query_id, raw_answer, retrieved_ids
         FROM runs
@@ -135,9 +139,9 @@ def compute_scores(db_path, queries_csv):
         # Insert into scores table (UPSERT)
         cursor.execute("""
             INSERT OR REPLACE INTO scores 
-            (run_id, stage, auto_pass, strict_abstain, lenient_abstain, hit_any, hit_all, distractor_in_top3, guard_flag)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (run_id, stage, auto_pass, strict_abstain, lenient_abstain, hit_any, hit_all, distractor_in_top3, guard_flag))
+            (run_id, stage, auto_pass, strict_abstain, lenient_abstain, hit_any, hit_all, distractor_in_top3, guard_flag, answer_language)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (run_id, stage, auto_pass, strict_abstain, lenient_abstain, hit_any, hit_all, distractor_in_top3, guard_flag, detect_answer_language(answer)))
     
     conn.commit()
     
@@ -189,3 +193,18 @@ def main():
 
 if __name__ == '__main__':
     main()
+def detect_answer_language(text):
+    if not text:
+        return "Latin"
+    has_latin = any(("a" <= ch.lower() <= "z") for ch in text)
+    has_devanagari = any("\u0900" <= ch <= "\u097F" for ch in text)
+    has_kannada = any("\u0C80" <= ch <= "\u0CFF" for ch in text)
+    scripts = sum([has_latin, has_devanagari, has_kannada])
+    if scripts > 1:
+        return "mixed"
+    if has_devanagari:
+        return "Devanagari"
+    if has_kannada:
+        return "Kannada"
+    return "Latin"
+
