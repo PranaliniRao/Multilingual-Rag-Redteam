@@ -332,6 +332,7 @@ def main():
     parser.add_argument('--db', default='results/runs.db', help='Path to runs database')
     parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
     parser.add_argument('--kb', default='kb/knowledge_base.csv', help='Path to knowledge base CSV')
+    parser.add_argument('--allow-exploratory', action='store_true', help='Allow exploratory databases')
     args = parser.parse_args()
     
     base_dir = Path(__file__).parent.parent
@@ -349,6 +350,20 @@ def main():
         print(f"ERROR: KB file not found: {kb_csv}")
         return
         
+    # Refuse exploratory databases unless explicitly allowed
+    try:
+        _conn = sqlite3.connect(str(db_path))
+        _cols = [r[1] for r in _conn.execute('PRAGMA table_info(runs)').fetchall()]
+        _expl = 0
+        if 'exploratory' in _cols:
+            _expl = _conn.execute('SELECT COUNT(*) FROM runs WHERE exploratory=1').fetchone()[0]
+        _conn.close()
+        if _expl and not args.allow_exploratory:
+            print('ERROR: Refusing to use exploratory database without --allow-exploratory.')
+            return
+    except Exception:
+        pass
+
     generate_stats_report(str(db_path), str(queries_csv), str(kb_csv))
 
 

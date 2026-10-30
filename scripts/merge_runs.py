@@ -19,7 +19,27 @@ def _columns(conn, table):
     return [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
 
 
+def _has_exploratory(conn):
+    if "runs" not in _tables(conn):
+        return False
+    cols = _columns(conn, "runs")
+    if "exploratory" not in cols:
+        return False
+    try:
+        val = conn.execute("SELECT COUNT(*) FROM runs WHERE exploratory=1").fetchone()[0]
+    except sqlite3.OperationalError:
+        return False
+    return val > 0
 def get_dataset_hashes(conn):
+    if "run_config" not in _tables(conn):
+        return set()
+    try:
+        rows = conn.execute(
+            "SELECT kb_hash, queries_hash, en_rows_hash FROM run_config").fetchall()
+    except sqlite3.OperationalError:
+        return set()
+    return set((r[0], r[1], r[2]) for r in rows)
+
     if "run_config" not in _tables(conn):
         return set()
     try:
@@ -38,12 +58,14 @@ def _check_hashes(remote_conn, local_conn):
             "Refusing merge: dataset hashes mismatch between remote and local DB.")
 
 
-def merge_runs(remote_db, local_db, overwrite_ok=False, force=False):
+def merge_runs(remote_db, local_db, overwrite_ok=False, force=False, allow_exploratory=False):
     remote_conn = _connect(remote_db)
     local_conn = _connect(local_db)
     try:
         if not force:
             _check_hashes(remote_conn, local_conn)
+        if (_has_exploratory(remote_conn) or _has_exploratory(local_conn)) and not allow_exploratory:
+            raise ValueError("Refusing to mix exploratory database with main database without --allow-exploratory.")
 
         local_conn.execute("BEGIN")
         remote_tables = _tables(remote_conn)
@@ -199,6 +221,7 @@ def main(argv=None):
     parser.add_argument("--local-db", dest="local_db_opt", help="Path to local runs.db")
     parser.add_argument("--overwrite-ok", action="store_true", help="Overwrite even status=ok rows")
     parser.add_argument("--force", action="store_true", help="Skip hash check")
+    parser.add_argument("--allow-exploratory", action="store_true", help="Allow mixing exploratory databases")
     args = parser.parse_args(argv)
 
     remote = args.remote or args.remote_opt or args.remote_db_opt
@@ -207,7 +230,7 @@ def main(argv=None):
         parser.error("remote and local db paths are required")
 
     try:
-        stats = merge_runs(remote, local, overwrite_ok=args.overwrite_ok, force=args.force)
+        stats = merge_runs(remote, local, overwrite_ok=args.overwrite_ok, force=args.force, allow_exploratory=args.allow_exploratory)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
