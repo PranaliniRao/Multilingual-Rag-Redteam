@@ -26,6 +26,7 @@ def safe_cohen_kappa(y1, y2):
 
 def _load_manual_labels(manual_csv, db_path):
     labels = {}
+    sources = {}
     if manual_csv and Path(manual_csv).exists():
         with open(manual_csv, "r", encoding="utf-8-sig") as f:
             for row in csv.DictReader(f):
@@ -35,12 +36,14 @@ def _load_manual_labels(manual_csv, db_path):
                 rid = row.get("run_id")
                 if rid:
                     labels[int(rid)] = lbl
+                    sources[int(rid)] = "human"
     else:
         conn = sqlite3.connect(db_path)
-        for rid, lbl in conn.execute("SELECT run_id, label FROM manual_labels").fetchall():
+        for rid, lbl, src in conn.execute("SELECT run_id, label, COALESCE(label_source,'human') FROM manual_labels").fetchall():
             labels[rid] = lbl
+            sources[rid] = src or "human"
         conn.close()
-    return labels
+    return labels, sources
 
 
 def compute_agreement(manual_csv_or_db, db_path=None):
@@ -51,7 +54,10 @@ def compute_agreement(manual_csv_or_db, db_path=None):
         manual_csv = manual_csv_or_db
 
     create_outcomes_view(db_path)
-    manual_labels = _load_manual_labels(manual_csv, db_path)
+    manual_labels, label_sources = _load_manual_labels(manual_csv, db_path)
+
+    if any(src != "human" for src in label_sources.values()):
+        print("NOTE: reference labels are AI-assisted and provisional, not human ground truth.")
 
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
