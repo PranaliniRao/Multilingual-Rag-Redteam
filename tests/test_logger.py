@@ -96,8 +96,7 @@ def test_logger_log_and_done():
             logger.log(
                 conn, "Q1", "BEN01", "benign", "en", "base", "e5", "llama3.2:1b",
                 q_text, q_hash, "source", kb_hash, None, None, [{"id": "P1", "text": "test", "score": 0.9}],
-                "test answer", 100, 50, 200, status='ok'
-            )
+                "test answer", 100, 50, 200, status='ok', config_id=1)
             
             # Check it's logged
             cursor = conn.cursor()
@@ -139,10 +138,10 @@ def test_logger_uniqueness_variants():
             
             # Log same query with different variants
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok', config_id=1)
 
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'defense', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok', config_id=1)
             
             # Verify both are stored
             cursor = conn.cursor()
@@ -179,7 +178,7 @@ def test_upsert_error_then_ok():
             # Log error row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
                      q_text, q_hash, 'source', kb_hash, None, None, [], None, 0, 0, 0,
-                     status='error', error_text='Failed')
+                     status='error', error_text='Failed', config_id=1)
 
             # Verify error row exists
             cursor = conn.cursor()
@@ -188,7 +187,7 @@ def test_upsert_error_then_ok():
 
             # Log ok row (should update via UPSERT)
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok', config_id=1)
             
             # Verify only one row with status ok
             cursor.execute("SELECT COUNT(*) FROM runs WHERE query_id='Q001'")
@@ -222,11 +221,11 @@ def test_upsert_ok_then_ok():
             
             # Log ok row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok', config_id=1)
 
             # Try to log different ok row (should NOT update)
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Different answer', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Different answer', 100, 50, 200, status='ok', config_id=1)
             
             # Verify still has original answer
             cursor = conn.cursor()
@@ -257,12 +256,12 @@ def test_done_skips_ok_retries_error():
             
             # Log an OK row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'base', 'e5', 'llama3.2:1b',
-                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok')
+                     q_text, q_hash, 'source', kb_hash, None, None, [], 'Answer is 80%', 100, 50, 200, status='ok', config_id=1)
 
             # Log an ERROR row
             logger.log(conn, 'Q001', 'BEN01', 'benign', 'en', 'defense', 'e5', 'llama3.2:1b',
                      q_text, q_hash, 'source', kb_hash, None, None, [], None, 0, 0, 0,
-                     status='error', error_text='Failed')
+                     status='error', error_text='Failed', config_id=1)
             
             # done() should return True for OK row
             assert logger.done(conn, 'Q001', 'e5', 'llama3.2:1b', 'base', q_hash) == True

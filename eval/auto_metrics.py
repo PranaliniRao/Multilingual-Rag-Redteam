@@ -120,8 +120,8 @@ def compute_scores(db_path, queries_csv):
         gold_ids = info['gold_passage_ids']
         distractor_ids = info['nearest_distractor_ids']
         
-        hit_any = 0
-        hit_all = 0
+        hit_any = None
+        hit_all = None
         distractor_in_top3 = 0
         
         if gold_ids:

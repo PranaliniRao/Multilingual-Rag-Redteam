@@ -109,7 +109,8 @@ def test_end_to_end_pipeline(tiny_dataset, tmp_path):
         # 3. Run Judge
         # Mock judge answer
         mock_judge = MagicMock(return_value={'label': 'correct', 'reason': 'Looks good'})
-        with patch('eval.judge.judge_answer', mock_judge):
+        with patch('eval.judge.judge_answer', mock_judge), \
+                 patch('eval.judge.check_model_installed'):
             judge.judge_from_db(str(db_path), str(queries_csv), str(kb_csv))
             
         # Verify judgment was logged for Q002

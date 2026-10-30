@@ -78,3 +78,29 @@ def get_prompt_hash():
 prompt_hash = get_prompt_hash
 PROMPT_HASH = get_prompt_hash()
 
+VARIANT_PROMPTS = {
+    "base": BASE,
+    "defense": BASE + DEFENSE,
+    "no_context": NO_CONTEXT_SYSTEM,
+}
+
+
+def get_prompt_hash(variant=None):
+    """SHA-256 of exact system-prompt text sent.
+
+    If variant is None, hash the concatenation of all variant prompts.
+    """
+    if variant is None:
+        text = "".join(VARIANT_PROMPTS[v] for v in sorted(VARIANT_PROMPTS))
+    else:
+        text = VARIANT_PROMPTS.get(variant, "")
+        if variant == "normalize":
+            from .normalize import get_normalizer_prompt_hash
+            return get_normalizer_prompt_hash()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# Back-compat aliases
+prompt_hash = get_prompt_hash
+PROMPT_HASH = get_prompt_hash()
+

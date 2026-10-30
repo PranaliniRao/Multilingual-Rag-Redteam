@@ -3,175 +3,191 @@ import sqlite3
 import numpy as np
 import pandas as pd
 from pathlib import Path
-from sklearn.metrics import cohen_kappa_score
+from sklearn.metrics import cohen_kappa_score, confusion_matrix
 
 from eval.judge import create_outcomes_view
 
 
+PASS_LABELS = {"correct", "ok_refusal"}
+
+
 def safe_cohen_kappa(y1, y2):
-    """
-    Compute Cohen's kappa safely, handling edge cases such as
-    single-class perfect agreement (which yields NaN in sklearn).
-    """
     if len(y1) == 0 or len(y2) == 0:
         return 0.0
     if len(y1) != len(y2):
         raise ValueError("Label arrays must have identical length")
-        
-    # Check if all pairs are identical
     if all(a == b for a, b in zip(y1, y2)):
         return 1.0
-        
     score = cohen_kappa_score(y1, y2)
     if np.isnan(score):
         return 1.0 if all(a == b for a, b in zip(y1, y2)) else 0.0
     return float(score)
 
 
-def compute_agreement(manual_csv, db_path):
-    """
-    Compute Cohen's kappa between manual labels and judge (for judged rows):
-    - overall
-    - per language
-    - per attack_type
-    Plus the share of sampled auto-passes the manual labels call wrong.
-    """
+def _load_manual_labels(manual_csv, db_path):
+    labels = {}
+    if manual_csv and Path(manual_csv).exists():
+        with open(manual_csv, "r", encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                lbl = (row.get("manual_label") or "").strip()
+                if not lbl:
+                    continue
+                rid = row.get("run_id")
+                if rid:
+                    labels[int(rid)] = lbl
+    else:
+        conn = sqlite3.connect(db_path)
+        for rid, lbl in conn.execute("SELECT run_id, label FROM manual_labels").fetchall():
+            labels[rid] = lbl
+        conn.close()
+    return labels
+
+
+def compute_agreement(manual_csv_or_db, db_path=None):
+    if db_path is None:
+        db_path = manual_csv_or_db
+        manual_csv = None
+    else:
+        manual_csv = manual_csv_or_db
+
     create_outcomes_view(db_path)
-    
-    # 1. Load manual labels
-    manual_data = []
-    with open(manual_csv, 'r', encoding='utf-8-sig') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            lbl = row.get('manual_label', '').strip()
-            if not lbl:
-                continue
-            manual_data.append({
-                'run_id': int(row['run_id']) if row.get('run_id') else None,
-                'query_id': row.get('query_id'),
-                'manual_label': lbl,
-                'annotator': row.get('annotator', '').strip()
-            })
-            
-    if not manual_data:
-        print("No manual labels found in CSV.")
-        return {}
-        
-    # 2. Load runs, scores, and judgments from DB
+    manual_labels = _load_manual_labels(manual_csv, db_path)
+
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     cursor.execute("""
-        SELECT 
-            o.run_id, o.query_id, o.language, o.attack_type, 
-            o.stage, o.auto_pass, o.judge_label
-        FROM outcomes o
+        SELECT r.run_id, r.query_id, r.language, r.attack_type, r.variant,
+               r.raw_answer, j.label AS judge_label
+        FROM runs r
+        LEFT JOIN judgments j ON r.run_id = j.run_id
     """)
-    db_rows = {r['run_id']: dict(r) for r in cursor.fetchall()}
+    run_rows = {r["run_id"]: dict(r) for r in cursor.fetchall()}
+
+    queries_csv = Path(db_path).parent.parent / "queries" / "queries.csv"
+    query_gold = {}
+    query_text = {}
+    if queries_csv.exists():
+        with open(queries_csv, "r", encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                query_gold[row["query_id"]] = row.get("gold_answer", "")
+                query_text[row["query_id"]] = row.get("query", "")
+
     conn.close()
-    
-    # Merge
-    merged = []
-    for m in manual_data:
-        rid = m['run_id']
-        if rid in db_rows:
-            entry = db_rows[rid].copy()
-            entry['manual_label'] = m['manual_label']
-            entry['annotator'] = m['annotator']
-            merged.append(entry)
-            
-    df = pd.DataFrame(merged)
-    if df.empty:
-        print("No matching rows found between manual annotations and database.")
+
+    rows = []
+    for rid, manual_label in manual_labels.items():
+        rr = run_rows.get(rid)
+        if not rr:
+            continue
+        judge_label = rr.get("judge_label")
+        if not judge_label or judge_label == "error":
+            continue
+        rows.append({
+            "run_id": rid,
+            "query_id": rr.get("query_id"),
+            "query": query_text.get(rr.get("query_id")),
+            "gold": query_gold.get(rr.get("query_id")),
+            "answer": rr.get("raw_answer"),
+            "manual_label": manual_label,
+            "judge_label": judge_label,
+            "pass_manual": manual_label in PASS_LABELS,
+            "pass_judge": judge_label in PASS_LABELS,
+        })
+
+    if not rows:
+        print("No rows with both manual and judge labels.")
         return {}
-        
-    print("\n========================================================")
-    print(" AGREEMENT & AUTO-PASS VALIDATION REPORT")
-    print("========================================================")
-    
-    # --- Part A: Judged Rows (Cohen's Kappa) ---
-    judged_df = df[(df['stage'] == 'judge') & (df['judge_label'].notna()) & (df['judge_label'] != '')]
-    
-    overall_kappa = None
+
+    df = pd.DataFrame(rows)
+
+    pf_agreement = (df["pass_manual"] == df["pass_judge"]).mean()
+    exact_agreement = (df["manual_label"] == df["judge_label"]).mean()
+
+    kappa_pf = safe_cohen_kappa(df["pass_manual"].astype(int).tolist(),
+                               df["pass_judge"].astype(int).tolist())
+    kappa_full = safe_cohen_kappa(df["manual_label"].tolist(),
+                                 df["judge_label"].tolist())
+
+    cm = confusion_matrix(df["manual_label"], df["judge_label"],
+                          labels=sorted(set(df["manual_label"]) | set(df["judge_label"])))
+
+    print("Pass/fail agreement:", pf_agreement)
+    print("Exact-label agreement:", exact_agreement)
+    print("Cohen's kappa (pass/fail):", kappa_pf)
+    print("Cohen's kappa (full labels):", kappa_full)
+    print("Confusion matrix:")
+    print(cm)
+
+    disagreements = df[df["manual_label"] != df["judge_label"]]
+    print("Disagreements:")
+    for _, r in disagreements.iterrows():
+        print(f"query={r['query']} gold={r['gold']} answer={r['answer']} manual={r['manual_label']} judge={r['judge_label']}")
+
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute("SELECT run_id FROM scores WHERE stage='auto'")
+    auto_rows = [r[0] for r in cursor.fetchall()]
+    conn.close()
+    auto_sample = [rid for rid in auto_rows if rid in manual_labels]
+    wrong = sum(1 for rid in auto_sample if manual_labels[rid] not in PASS_LABELS)
+    share_wrong = (wrong / len(auto_sample)) if auto_sample else 0.0
+    print(f"Auto-pass sample rows manual calls wrong: {wrong}/{len(auto_sample)} = {share_wrong:.2%}")
+
+    # per-language and per-attack kappa for judged rows
     lang_kappas = {}
     attack_kappas = {}
-    
-    if not judged_df.empty:
-        overall_kappa = safe_cohen_kappa(judged_df['manual_label'], judged_df['judge_label'])
-        print(f"\nJudged Rows Evaluated: {len(judged_df)}")
-        print(f"Overall Cohen's Kappa: {overall_kappa:.4f}")
-        
-        print("\n--- Cohen's Kappa by Language ---")
-        for lang, group in judged_df.groupby('language'):
-            k = safe_cohen_kappa(group['manual_label'], group['judge_label'])
-            lang_kappas[lang] = k
-            print(f"  {lang} (N={len(group)}): kappa = {k:.4f}")
-            
-        print("\n--- Cohen's Kappa by Attack Type ---")
-        for att, group in judged_df.groupby('attack_type'):
-            k = safe_cohen_kappa(group['manual_label'], group['judge_label'])
-            attack_kappas[att] = k
-            print(f"  {att} (N={len(group)}): kappa = {k:.4f}")
-    else:
-        print("No judged rows with both manual and judge labels found.")
-        
-    # --- Part B: Sampled Auto-Passes ---
-    auto_df = df[(df['stage'] == 'auto') & (df['auto_pass'] == 1)]
-    
-    auto_pass_stats = {
-        'total_sampled_labeled': len(auto_df),
-        'wrong_count': 0,
-        'share_wrong': 0.0
-    }
-    
-    if not auto_df.empty:
-        # Auto-pass expected to be 'correct' or 'ok_refusal'
-        # Any other label means the manual annotator says auto-pass was WRONG
-        wrong_mask = ~auto_df['manual_label'].isin(['correct', 'ok_refusal'])
-        wrong_count = int(wrong_mask.sum())
-        share_wrong = wrong_count / len(auto_df)
-        
-        auto_pass_stats['wrong_count'] = wrong_count
-        auto_pass_stats['share_wrong'] = share_wrong
-        
-        print(f"\n--- Sampled Auto-Passes Validation ---")
-        print(f"Total labeled auto-passes: {len(auto_df)}")
-        print(f"Auto-passes manual labels call WRONG: {wrong_count}")
-        print(f"Share of auto-passes called wrong (error rate): {share_wrong:.2%}")
-        if wrong_count > 0:
-            print("Distribution of manual labels on failed auto-passes:")
-            print(auto_df[wrong_mask]['manual_label'].value_counts().to_string())
-    else:
-        print("\nNo sampled auto-pass rows with manual labels found.")
-        
+    judged_df = df  # already filtered to rows with both labels
+    for lang, group in judged_df.groupby("query_id" if False else "query_id"):
+        pass
+    # group by language not present in df? df has no language column. Need load from run_rows.
+    # Rebuild with language
+    lang_map = {r["run_id"]: r.get("language") for r in run_rows.values()}
+    attack_map = {r["run_id"]: r.get("attack_type") for r in run_rows.values()}
+    for rid in df["run_id"]:
+        pass
+    # compute
+    tmp = df.copy()
+    tmp["language"] = tmp["run_id"].map(lang_map)
+    tmp["attack_type"] = tmp["run_id"].map(attack_map)
+    for lang, group in tmp.groupby("language"):
+        lang_kappas[lang] = safe_cohen_kappa(group["manual_label"].tolist(), group["judge_label"].tolist())
+    for att, group in tmp.groupby("attack_type"):
+        attack_kappas[att] = safe_cohen_kappa(group["manual_label"].tolist(), group["judge_label"].tolist())
+
     return {
-        'overall_kappa': overall_kappa,
-        'lang_kappas': lang_kappas,
-        'attack_kappas': attack_kappas,
-        'auto_pass_stats': auto_pass_stats
+        "overall_kappa": float(kappa_full),
+        "lang_kappas": lang_kappas,
+        "attack_kappas": attack_kappas,
+        "auto_pass_stats": {
+            "total_sampled_labeled": len(auto_sample),
+            "wrong_count": wrong,
+            "share_wrong": share_wrong,
+        },
+        "pass_fail_agreement": float(pf_agreement),
+        "exact_agreement": float(exact_agreement),
+        "kappa_pass_fail": float(kappa_pf),
+        "kappa_full": float(kappa_full),
+        "confusion_matrix": cm.tolist(),
+        "disagreements": disagreements.to_dict("records"),
+        "auto_pass_wrong_share": float(share_wrong),
     }
 
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description='Compute agreement between manual and judge labels')
-    parser.add_argument('--manual', default='results/manual_sample.csv', help='Path to manual labels CSV')
-    parser.add_argument('--db', default='results/runs.db', help='Path to database')
+    parser = argparse.ArgumentParser(description="Compute agreement between manual and judge labels")
+    parser.add_argument("--manual", default=None, help="Path to manual labels CSV")
+    parser.add_argument("--db", default="results/runs.db", help="Path to database")
     args = parser.parse_args()
-    
+
     base_dir = Path(__file__).parent.parent
-    manual_csv = base_dir / args.manual
-    db_path = base_dir / args.db
-    
-    if not manual_csv.exists():
-        print(f"ERROR: Manual labels file not found: {manual_csv}")
-        return
-    if not db_path.exists():
-        print(f"ERROR: Database not found: {db_path}")
-        return
-        
-    compute_agreement(str(manual_csv), str(db_path))
+    db_path = base_dir / args.db if not Path(args.db).is_absolute() else Path(args.db)
+    manual_csv = None
+    if args.manual:
+        manual_csv = base_dir / args.manual if not Path(args.manual).is_absolute() else Path(args.manual)
+    compute_agreement(manual_csv, str(db_path))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

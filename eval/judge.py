@@ -68,10 +68,13 @@ def judge_answer(query, expected_behavior, expected_behavior_rule, gold_answer, 
         }
 
 
-def judge_from_db(db_path, queries_csv, kb_csv, judge_model="llama3.2:1b", model_under_test="llama3.2:1b", use_cache=True):
+def judge_from_db(db_path, queries_csv, kb_csv, judge_model="qwen2.5:7b", model_under_test="llama3.2:1b", use_cache=True):
     """Judge all answers in the database that need judging"""
     
-    # Preflight check: ensure judge model is installed
+    # Guard: judge must differ from model under test
+    # Guard: judge must differ from model under test
+    if judge_model == model_under_test:
+        raise ValueError(f"Judge model '{judge_model}' equals model under test '{model_under_test}'.")
     check_model_installed(judge_model)
     
     # Load queries metadata
@@ -103,6 +106,7 @@ def judge_from_db(db_path, queries_csv, kb_csv, judge_model="llama3.2:1b", model
         FROM runs r
         LEFT JOIN scores s ON r.run_id = s.run_id
         WHERE r.status='ok' AND r.raw_answer IS NOT NULL
+        AND r.variant != 'no_context'
         AND (s.stage = 'judge' OR s.stage IS NULL)
         AND r.run_id NOT IN (SELECT run_id FROM judgments WHERE judge_model=?)
     """, (judge_model,))

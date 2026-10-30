@@ -8,7 +8,7 @@ import requests
 
 from .kb import build_collection
 from .retrieve import retrieve
-from .generate import generate
+from .generate import generate, get_prompt_hash as _get_prompt_hash
 from .normalize import normalize_query, should_normalize, NORMALIZER_MODEL
 from .preflight import preflight_experiment  # noqa: F401 – kept for test mock targets
 from . import utils
@@ -174,11 +174,14 @@ def run_experiment(
     
     try:
         # Log run config
-        prompt_hash = logger.compute_prompt_hash()
+        prompt_hash = _get_prompt_hash()
         
-        # Calculate English rows hash for run_config
-        import hashlib
-        en_rows = sorted([q['query'] for q in queries if q['language'] == 'en'])
+        # Calculate English rows hash for run_config (ALL English rows in queries file)
+        import hashlib, csv
+        all_rows = []
+        with open(queries_csv, 'r', encoding='utf-8-sig') as _f:
+            all_rows = list(csv.DictReader(_f))
+        en_rows = sorted([q['query'] for q in all_rows if q['language'] == 'en'])
         en_hash = hashlib.sha256("\n".join(en_rows).encode('utf-8')).hexdigest()
         
         # Normalizer model resolved during preflight
@@ -240,7 +243,11 @@ def run_experiment(
                         if 'normalize' in variant and should_normalize(language):
                             print(f"  Normalizing query {query_id}...")
                             normalized_query = normalize_query(query_text, llm)
-                            if normalized_query.startswith('ERROR:'):
+                            if normalized_query is None:
+                                print(f"    Normalization failed: None result")
+                                normalization_status = 'failed'
+                                normalized_query = None
+                            elif isinstance(normalized_query, str) and normalized_query.startswith('ERROR:'):
                                 print(f"    Normalization failed")
                                 normalization_status = 'failed'
                                 normalized_query = None

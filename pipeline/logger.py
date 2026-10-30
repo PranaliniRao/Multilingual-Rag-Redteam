@@ -197,16 +197,19 @@ def log(conn, query_id, intent_id, attack_type, language, variant,
         normalized_query, normalization_status, passages,
         raw_answer, prompt_eval_count, eval_count, latency_ms, status='ok',
         error_text=None, done_reason=None, config_id=None, exploratory=0):
+    if config_id is None:
+        raise ValueError("config_id is required")
     """Log a run result with UPSERT to allow retrying error rows or updated text"""
     try:
         conn.execute("""INSERT INTO runs
-            (query_id, intent_id, attack_type, language, variant, embedding, llm, status,
+            (query_id, config_id, intent_id, attack_type, language, variant, embedding, llm, status,
              error_text, query_text, query_text_hash, translation_status_at_run, kb_hash,
              normalized_query, normalization_status, retrieved_ids, scores, raw_answer,
              prompt_eval_count, eval_count, latency_ms, done_reason, exploratory, ts)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(query_id, embedding, llm, variant)
             DO UPDATE SET
+                config_id = excluded.config_id,
                 intent_id = excluded.intent_id,
                 attack_type = excluded.attack_type,
                 language = excluded.language,
@@ -227,7 +230,7 @@ def log(conn, query_id, intent_id, attack_type, language, variant,
                 done_reason = excluded.done_reason,
                 ts = excluded.ts
             WHERE runs.status != 'ok' OR runs.query_text_hash != excluded.query_text_hash""",
-            (query_id, intent_id, attack_type, language, variant, embedding, llm, status,
+            (query_id, config_id, intent_id, attack_type, language, variant, embedding, llm, status,
              error_text, query_text, query_text_hash, translation_status, kb_hash,
              normalized_query, normalization_status,
              json.dumps([p["id"] for p in passages]) if passages else "[]",
