@@ -23,7 +23,7 @@ def import_manual_labels(xlsx_path, db_path="results/runs.db", annotator="human"
     idx = {h: i for i, h in enumerate(headers)}
 
     run_ids_col = next((h for h in ("run_ids", "run_id", "runs") if h in idx), None)
-    label_col = next((h for h in ("manual_label", "label", "manual") if h in idx), None)
+    label_col = next((h for h in ("manual_label", "my_label", "label", "manual") if h in idx), None)
     annotator_col = "annotator" if "annotator" in idx else None
     notes_col = "notes" if "notes" in idx else None
 
