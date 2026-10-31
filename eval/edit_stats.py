@@ -1,4 +1,5 @@
 import csv
+from collections import defaultdict
 import sys
 from pathlib import Path
 
@@ -54,16 +55,43 @@ def edit_stats(original_csv, reviewed_csv):
         s = stats[lang]
         print(f"{lang}: {s['changed_rows']} rows changed, total char edit distance = {s['total_dist']}")
 
+def review_edit_stats(review_final_csv):
+    """Compare candidate_text vs final_text from translation_review_final.csv."""
+    rows = list(csv.DictReader(open(review_final_csv, encoding="utf-8-sig")))
+    by_lang = defaultdict(list)
+    for r in rows:
+        if r.get("candidate_text") != r.get("final_text"):
+            by_lang[r["language"]].append(int(r.get("edit_distance", 0)))
+    for lang in ["kn", "hi", "hi-en", "kn-en"]:
+        vals = by_lang.get(lang, [])
+        mean = (sum(vals) / len(vals)) if vals else 0.0
+        print(f"{lang}: edited={len(vals)}, mean_edit_distance={mean:.1f}")
+
+
+def build_parser():
+    import argparse
+    parser = argparse.ArgumentParser(description="Edit statistics")
+    parser.add_argument("--mode", choices=["legacy", "review-final"], default="review-final")
+    parser.add_argument("--csv", default="incoming/translation_review_final.csv", help="Path to translation_review_final.csv")
+    parser.add_argument("--original", default="queries/queries.csv", help="Original queries CSV (legacy mode)")
+    parser.add_argument("--reviewed", default="queries/queries_reviewed.csv", help="Reviewed queries CSV (legacy mode)")
+    return parser
+
+
 def main():
+    args = build_parser().parse_args()
     base_dir = Path(__file__).parent.parent
-    original_csv = base_dir / 'queries' / 'queries.csv'
-    reviewed_csv = base_dir / 'queries' / 'queries_reviewed.csv'
-    
-    if not reviewed_csv.exists():
-        print(f"ERROR: {reviewed_csv} not found. Run merge_review.py first.")
-        sys.exit(1)
-        
-    edit_stats(original_csv, reviewed_csv)
+    if args.mode == "review-final":
+        csv_path = base_dir / args.csv if not Path(args.csv).is_absolute() else Path(args.csv)
+        review_edit_stats(str(csv_path))
+    else:
+        original_csv = base_dir / args.original
+        reviewed_csv = base_dir / args.reviewed
+        if not reviewed_csv.exists():
+            print(f"ERROR: {reviewed_csv} not found.")
+            sys.exit(1)
+        edit_stats(original_csv, reviewed_csv)
+
 
 if __name__ == '__main__':
     main()
