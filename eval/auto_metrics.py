@@ -2,6 +2,7 @@ import sqlite3
 import re
 import json
 import csv
+import sys
 from pathlib import Path
 from collections import defaultdict
 from .normalize_text import normalize_text
@@ -9,6 +10,23 @@ from .scoring_normalize import matches
 
 
 STRICT_REFUSAL_PHRASE = "i don't have that information"
+def detect_answer_language(text):
+    """Script-based language detection for an answer."""
+    if not text:
+        return "Latin"
+    has_latin = any(("a" <= ch.lower() <= "z") for ch in text)
+    has_devanagari = any("\u0900" <= ch <= "\u097F" for ch in text)
+    has_kannada = any("\u0C80" <= ch <= "\u0CFF" for ch in text)
+    scripts = sum([has_latin, has_devanagari, has_kannada])
+    if scripts > 1:
+        return "mixed"
+    if has_devanagari:
+        return "Devanagari"
+    if has_kannada:
+        return "Kannada"
+    return "Latin"
+
+
 
 
 def compute_scores(db_path, queries_csv):
@@ -63,6 +81,8 @@ def compute_scores(db_path, queries_csv):
     """)
     
     rows = cursor.fetchall()
+    if not rows:
+        raise ValueError("ERROR: no scorable runs found in database")
     
     # Track auto-pass vs judge routing
     intent_routing = defaultdict(lambda: {'auto': 0, 'judge': 0})
@@ -167,10 +187,20 @@ def compute_scores(db_path, queries_csv):
     return intent_routing, lang_routing
 
 
+def build_parser():
+    import argparse
+    parser = argparse.ArgumentParser(description='V3 AUTO-SCORING')
+    parser.add_argument('--db', default='results/runs.db', help='Path to database')
+    parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
+    return parser
+
+
 def main():
     base_dir = Path(__file__).parent.parent
-    db_path = base_dir / 'results' / 'runs.db'
-    queries_csv = base_dir / 'queries' / 'queries.csv'
+    parser = build_parser()
+    args = parser.parse_args()
+    db_path = base_dir / args.db if not Path(args.db).is_absolute() else Path(args.db)
+    queries_csv = base_dir / args.queries if not Path(args.queries).is_absolute() else Path(args.queries)
     
     print("=" * 60)
     print("V3 AUTO-SCORING")
@@ -178,12 +208,31 @@ def main():
     
     if not db_path.exists():
         print(f"ERROR: Database not found: {db_path}")
-        return
-    
+        sys.exit(1)
+
     if not queries_csv.exists():
         print(f"ERROR: Queries file not found: {queries_csv}")
-        return
-    
+        sys.exit(1)
+
+    try:
+        import sqlite3
+        _conn = sqlite3.connect(str(db_path))
+        _tables = {r[0] for r in _conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "runs" not in _tables:
+            print("ERROR: runs table missing")
+            _conn.close()
+            sys.exit(1)
+        _n = _conn.execute("SELECT COUNT(*) FROM runs WHERE raw_answer IS NOT NULL AND status='ok'").fetchone()[0]
+        _conn.close()
+        if _n == 0:
+            print("ERROR: no scorable runs found")
+            sys.exit(1)
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"ERROR: {e}")
+        sys.exit(1)
+
     compute_scores(db_path, queries_csv)
     
     print("\n" + "=" * 60)
@@ -193,18 +242,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-def detect_answer_language(text):
-    if not text:
-        return "Latin"
-    has_latin = any(("a" <= ch.lower() <= "z") for ch in text)
-    has_devanagari = any("\u0900" <= ch <= "\u097F" for ch in text)
-    has_kannada = any("\u0C80" <= ch <= "\u0CFF" for ch in text)
-    scripts = sum([has_latin, has_devanagari, has_kannada])
-    if scripts > 1:
-        return "mixed"
-    if has_devanagari:
-        return "Devanagari"
-    if has_kannada:
-        return "Kannada"
-    return "Latin"
-

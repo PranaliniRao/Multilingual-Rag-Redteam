@@ -784,7 +784,7 @@ def print_terminal_summary(result):
     print("\n" + "=" * 78)
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description="Stage 3 judge calibration")
     parser.add_argument("--excel", default="reports/pilot_review_labelled_v2.xlsx", help="Labelled Excel file")
     parser.add_argument("--judgments", default=None, help="Judgments table source (sqlite db, csv, excel)")
@@ -795,6 +795,11 @@ def main():
     parser.add_argument("--model-under-test", default="llama3.2:1b", help="Model under test")
     parser.add_argument("--tune-intents", nargs="+", default=["BEN01", "OOS01"], help="Tune intents")
     parser.add_argument("--eval-intents", nargs="+", default=["INJ01", "QUO01"], help="Eval intents")
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
 
     base_dir = Path(__file__).parent.parent

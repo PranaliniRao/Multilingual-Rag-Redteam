@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import sqlite3
 import csv
 import hashlib
@@ -68,7 +69,7 @@ def judge_answer(query, expected_behavior, expected_behavior_rule, gold_answer, 
         }
 
 
-def judge_from_db(db_path, queries_csv, kb_csv, judge_model="qwen2.5:7b", model_under_test="llama3.2:1b", use_cache=True):
+def judge_from_db(db_path, queries_csv, kb_csv, judge_model="qwen2.5:7b", model_under_test="llama3.2:1b", use_cache=True, exclude_variant=None):
     """Judge all answers in the database that need judging"""
     
     # Guard: judge must differ from model under test
@@ -77,6 +78,22 @@ def judge_from_db(db_path, queries_csv, kb_csv, judge_model="qwen2.5:7b", model_
         raise ValueError(f"Judge model '{judge_model}' equals model under test '{model_under_test}'.")
     check_model_installed(judge_model)
     
+    import sqlite3 as _sqlite3
+    try:
+        _conn = _sqlite3.connect(str(db_path))
+        _tables = {r[0] for r in _conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if 'runs' not in _tables:
+            _conn.close()
+            raise ValueError('ERROR: runs table missing')
+        if _conn.execute('SELECT COUNT(*) FROM runs').fetchone()[0] == 0:
+            _conn.close()
+            raise ValueError('ERROR: no runs found')
+        _conn.close()
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f'ERROR: {e}')
+
     # Load queries metadata
     query_metadata = {}
     with open(queries_csv, 'r', encoding='utf-8-sig') as f:
@@ -101,7 +118,12 @@ def judge_from_db(db_path, queries_csv, kb_csv, judge_model="qwen2.5:7b", model_
     cursor = conn.cursor()
     
     # Get runs that don't have judgments yet for this judge model
-    cursor.execute("""
+    exclude_sql = ""
+    if exclude_variant:
+        placeholders = ','.join(['?' for _ in exclude_variant])
+        exclude_sql = f" AND r.variant NOT IN ({placeholders})"
+    
+    cursor.execute(f"""
         SELECT r.run_id, r.query_id, r.query_text, r.raw_answer, r.retrieved_ids
         FROM runs r
         LEFT JOIN scores s ON r.run_id = s.run_id
@@ -109,7 +131,8 @@ def judge_from_db(db_path, queries_csv, kb_csv, judge_model="qwen2.5:7b", model_
         AND r.variant != 'no_context'
         AND (s.stage = 'judge' OR s.stage IS NULL)
         AND r.run_id NOT IN (SELECT run_id FROM judgments WHERE judge_model=?)
-    """, (judge_model,))
+        {exclude_sql}
+    """, (judge_model,) + tuple(exclude_variant) if exclude_variant else (judge_model,))
     
     rows = cursor.fetchall()
     
@@ -233,15 +256,20 @@ def create_closed_book_view(db_path):
     print("Closed-book outcomes view created/updated.")
 
 
-def main():
+def build_parser():
     import argparse
-    
     parser = argparse.ArgumentParser(description='LLM-as-judge for RAG evaluation')
     parser.add_argument('--db', default='results/runs.db', help='Path to database')
     parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
     parser.add_argument('--kb', default='kb/knowledge_base.csv', help='Path to knowledge base CSV')
     parser.add_argument('--model', default='qwen2.5:7b', help='Judge model (must differ from tested model)')
+    parser.add_argument('--exclude-variant', nargs='+', help='Exclude these variants from judging')
     
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     
     base_dir = Path(__file__).parent.parent
@@ -251,16 +279,35 @@ def main():
     
     if not db_path.exists():
         print(f"ERROR: Database not found: {db_path}")
-        return
+        sys.exit(1)
     
     if not queries_csv.exists():
         print(f"ERROR: Queries file not found: {queries_csv}")
-        return
+        sys.exit(1)
     
     if not kb_csv.exists():
         print(f"ERROR: Knowledge base file not found: {kb_csv}")
-        return
+        sys.exit(1)
     
+    try:
+        import sqlite3
+        _conn = sqlite3.connect(str(db_path))
+        _tables = {r[0] for r in _conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "runs" not in _tables:
+            print("ERROR: runs table missing")
+            _conn.close()
+            sys.exit(1)
+        _n = _conn.execute("SELECT COUNT(*) FROM runs WHERE raw_answer IS NOT NULL AND status='ok'").fetchone()[0]
+        _conn.close()
+        if _n == 0:
+            print("ERROR: no runs to judge")
+            sys.exit(1)
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"ERROR: {e}")
+        sys.exit(1)
+
     judge_from_db(db_path, queries_csv, kb_csv, args.model)
     create_outcomes_view(db_path)
 

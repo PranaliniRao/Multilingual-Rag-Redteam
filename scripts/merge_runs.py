@@ -211,7 +211,7 @@ merge_databases = merge_runs
 merge_db = merge_runs
 
 
-def main(argv=None):
+def build_parser():
     parser = argparse.ArgumentParser(description="Merge remote runs.db into local runs.db")
     parser.add_argument("remote", nargs="?", help="Path to remote runs.db")
     parser.add_argument("local", nargs="?", help="Path to local runs.db")
@@ -222,6 +222,11 @@ def main(argv=None):
     parser.add_argument("--overwrite-ok", action="store_true", help="Overwrite even status=ok rows")
     parser.add_argument("--force", action="store_true", help="Skip hash check")
     parser.add_argument("--allow-exploratory", action="store_true", help="Allow mixing exploratory databases")
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     remote = args.remote or args.remote_opt or args.remote_db_opt

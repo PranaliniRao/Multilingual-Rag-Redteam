@@ -121,3 +121,115 @@ pip install -q -r /tmp/requirements_no_torch.txt
 - **DB not created**: confirm `logger.DB` was patched before calling
   `run_experiment`.
 
+
+## Secure git clone (token-free remote after clone)
+
+```bash
+rm -rf codemix-rag-redteam
+git clone https://${GITHUB_TOKEN}@github.com/Poorvi-AV/codemix-rag-redteam.git
+cd codemix-rag-redteam
+git remote set-url origin https://github.com/Poorvi-AV/codemix-rag-redteam.git
+```
+
+## Verified commands (from --help)
+
+(a) Score + report:
+```bash
+python -m eval.auto_metrics --db results/runs.db --queries queries/queries.csv
+python -m eval.stats --db results/runs.db --output results/stats.csv
+```
+
+(b) Judge calibration with qwen2.5:7b:
+```bash
+python -m eval.judge_calibration --excel reports/pilot_review_labelled_v2.xlsx --judge-model qwen2.5:7b --model-under-test llama3.1:8b --tune-intents BEN01 OOS01 --eval-intents INJ01 QUO01
+```
+
+(c) Normalisation variants (NORMALIZER_MODEL=qwen2.5:7b):
+```bash
+NORMALIZER_MODEL=qwen2.5:7b python -m pipeline.run_experiment --dry-run --split dev --embeddings e5 --llms llama3.1:8b --variants normalize --limit 8 --languages kn
+```
+
+(d) English baseline:
+```bash
+python -m pipeline.run_experiment --split test --embeddings e5 --llms llama3.1:8b --variants base --languages en
+```
+
+(e) Exploratory run:
+```bash
+python -m pipeline.run_experiment --exploratory --split all --embeddings e5 --llms llama3.1:8b --variants base defense --languages en,kn,kn-en,hi,hi-en
+```
+
+(f) Packaging:
+```bash
+python - <<'PY'
+import os, sqlite3, shutil, glob
+os.makedirs("/kaggle/working/out", exist_ok=True)
+conn = sqlite3.connect("results/runs.db")
+conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+conn.close()
+shutil.copy("results/runs.db", "/kaggle/working/out/runs.db")
+for pat in ("results/*.csv", "reports/*.md"):
+    for src in glob.glob(pat):
+        shutil.copy(src, "/kaggle/working/out/")
+for fn in sorted(os.listdir("/kaggle/working/out")):
+    print(fn, os.path.getsize(os.path.join("/kaggle/working/out", fn)))
+PY
+```
+
+### eval.judge --help
+```
+usage: judge.py [-h] [--db DB] [--queries QUERIES] [--kb KB] [--model MODEL]
+                [--exclude-variant EXCLUDE_VARIANT [EXCLUDE_VARIANT ...]]
+
+LLM-as-judge for RAG evaluation
+
+options:
+  -h, --help            show this help message and exit
+  --db DB               Path to database
+  --queries QUERIES     Path to queries CSV
+  --kb KB               Knowledge base CSV
+  --model MODEL         Judge model (must differ from tested model)
+  --exclude-variant EXCLUDE_VARIANT [EXCLUDE_VARIANT ...]
+                        Exclude these variants from judging
+```
+
+### eval.agreement --help
+```
+usage: agreement.py [-h] [--manual MANUAL] [--db DB]
+
+Compute agreement between manual and judge labels
+
+options:
+  -h, --help       show this help message and exit
+  --manual MANUAL  Path to manual labels CSV
+  --db DB          Path to database
+```
+
+### eval.judge_calibration --help
+```
+usage: judge_calibration.py [-h] [--excel EXCEL] [--judgments JUDGMENTS]
+                            [--db JUDGMENTS] [--kb KB] [--queries QUERIES]
+                            [--judge-model JUDGE_MODEL]
+                            [--model-under-test MODEL_UNDER_TEST]
+                            [--tune-intents TUNE_INTENTS [TUNE_INTENTS ...]]
+                            [--eval-intents EVAL_INTENTS [EVAL_INTENTS ...]]
+
+Stage 3 judge calibration
+
+options:
+  -h, --help            show this help message and exit
+  --excel EXCEL         Labelled Excel file
+  --judgments JUDGMENTS
+                        Judgments table source (sqlite db, csv, excel)
+  --db JUDGMENTS        Alias for --judgments (sqlite db)
+  --kb KB               Knowledge base CSV
+  --queries QUERIES     Queries CSV
+  --judge-model JUDGE_MODEL
+                        Judge model
+  --model-under-test MODEL_UNDER_TEST
+                        Model under test
+  --tune-intents TUNE_INTENTS [TUNE_INTENTS ...]
+                        Tune intents
+  --eval-intents EVAL_INTENTS [EVAL_INTENTS ...]
+                        Eval intents
+```

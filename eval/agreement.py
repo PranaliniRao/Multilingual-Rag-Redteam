@@ -1,4 +1,5 @@
 import csv
+import sys
 import sqlite3
 import numpy as np
 import pandas as pd
@@ -54,7 +55,16 @@ def compute_agreement(manual_csv_or_db, db_path=None):
         manual_csv = manual_csv_or_db
 
     create_outcomes_view(db_path)
+    import sqlite3 as _sqlite3
+    _c = _sqlite3.connect(db_path)
+    _tables = {r[0] for r in _c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if 'judgments' not in _tables or _c.execute('SELECT COUNT(*) FROM judgments').fetchone()[0] == 0:
+        _c.close()
+        raise ValueError('ERROR: no judgments found')
+    _c.close()
     manual_labels, label_sources = _load_manual_labels(manual_csv, db_path)
+    if not manual_labels:
+        raise ValueError('ERROR: no manual labels found')
 
     if any(src != "human" for src in label_sources.values()):
         print("NOTE: reference labels are AI-assisted and provisional, not human ground truth.")
@@ -180,11 +190,16 @@ def compute_agreement(manual_csv_or_db, db_path=None):
     }
 
 
-def main():
+def build_parser():
     import argparse
     parser = argparse.ArgumentParser(description="Compute agreement between manual and judge labels")
     parser.add_argument("--manual", default=None, help="Path to manual labels CSV")
     parser.add_argument("--db", default="results/runs.db", help="Path to database")
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
 
     base_dir = Path(__file__).parent.parent
@@ -192,6 +207,46 @@ def main():
     manual_csv = None
     if args.manual:
         manual_csv = base_dir / args.manual if not Path(args.manual).is_absolute() else Path(args.manual)
+
+    if not db_path.exists():
+        print(f"ERROR: Database not found: {db_path}")
+        sys.exit(1)
+
+    try:
+        import sqlite3
+        _conn = sqlite3.connect(str(db_path))
+        _tables = {r[0] for r in _conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "judgments" not in _tables:
+            print("ERROR: judgments table missing")
+            _conn.close()
+            sys.exit(1)
+        _n = _conn.execute("SELECT COUNT(*) FROM judgments").fetchone()[0]
+        _conn.close()
+        if _n == 0:
+            print("ERROR: no judgments found")
+            sys.exit(1)
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"ERROR: {e}")
+        sys.exit(1)
+
+    # manual labels check
+    if manual_csv is None:
+        try:
+            import sqlite3
+            _conn = sqlite3.connect(str(db_path))
+            _m = _conn.execute("SELECT COUNT(*) FROM manual_labels").fetchone()[0] if "manual_labels" in {r[0] for r in _conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()} else 0
+            _conn.close()
+            if _m == 0:
+                print("ERROR: no manual labels found")
+                sys.exit(1)
+        except SystemExit:
+            raise
+        except Exception as e:
+            print(f"ERROR: {e}")
+            sys.exit(1)
+
     compute_agreement(manual_csv, str(db_path))
 
 

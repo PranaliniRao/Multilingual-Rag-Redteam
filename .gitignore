@@ -1,7 +1,9 @@
 venv/
 chroma_db/
 *.zip
-*.db
+results/*.db
+*.db-wal
+*.db-shm
 __pycache__/
 *.pyc
 .pytest_cache/

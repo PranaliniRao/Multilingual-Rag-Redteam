@@ -98,12 +98,14 @@ def run_experiment(
         os.makedirs("results", exist_ok=True)
         print("EXPLORATORY: unreviewed translations, not for reporting")
 
-    # Default only_reviewed based on split
-    if only_reviewed is None:
+    # Default only_reviewed based on split (exploratory never filters)
+    if exploratory:
+        only_reviewed = False
+    elif only_reviewed is None:
         only_reviewed = (split_filter in ['test', 'all'])
-    
-    # Check for FROZEN file if using test or all
-    if split_filter in ['test', 'all']:
+
+    # Check for FROZEN file if using test or all (not exploratory, not English-only)
+    if (not exploratory) and split_filter in ['test', 'all']:
         # Exception for English only: check if only 'en' is requested
         is_en_only = (languages == ['en'])
         if not is_en_only:
@@ -291,7 +293,7 @@ def run_experiment(
         logger.close_all()
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description='Run RAG redteaming experiment')
     parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
     parser.add_argument('--kb', default='kb/knowledge_base.csv', help='Path to knowledge base CSV')
@@ -311,6 +313,11 @@ def main():
     parser.add_argument('--no-only-reviewed', action='store_false', dest='only_reviewed', help='Do not skip non-reviewed non-English rows')
     parser.add_argument('--exploratory', action='store_true', help='Run in exploratory mode (writes to results/exploratory.db)')
     
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     
     # Process languages

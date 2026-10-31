@@ -1,4 +1,5 @@
 import sqlite3
+import sys
 import csv
 import json
 import hashlib
@@ -31,7 +32,7 @@ def wilson_ci(k, n, confidence=0.95):
     return float(lower), float(upper)
 
 
-def load_stats_data(db_path, queries_csv, kb_csv):
+def load_stats_data(db_path, queries_csv, kb_csv, language_filter=None):
     """
     Load data from outcomes view, cross-reference with queries.csv and KB,
     and annotate with freshness, gold/distractor cluster, and split.
@@ -70,12 +71,18 @@ def load_stats_data(db_path, queries_csv, kb_csv):
     cursor.execute("SELECT * FROM outcomes")
     rows = cursor.fetchall()
     conn.close()
+    if not rows:
+        raise ValueError("ERROR: empty outcomes")
     
     records = []
     for r in rows:
         row_dict = dict(r)
         qid = row_dict['query_id']
         q_meta = current_queries.get(qid, {})
+        
+        # Language filter
+        if language_filter and row_dict.get('language') != language_filter:
+            continue
         
         # Freshness check
         db_q_hash = row_dict.get('query_text_hash')
@@ -296,9 +303,9 @@ def run_gee_logistic(df):
             return f"[FALLBACK FAILED]: {e2}", f"failed ({e2})"
 
 
-def generate_stats_report(db_path, queries_csv, kb_csv):
+def generate_stats_report(db_path, queries_csv, kb_csv, language_filter=None):
     """Run full statistics report over the 3 subsets"""
-    df = load_stats_data(db_path, queries_csv, kb_csv)
+    df = load_stats_data(db_path, queries_csv, kb_csv, language_filter=language_filter)
     
     # Exclude stale runs and dev-split rows from main tables
     df_clean = df[(~df['is_stale']) & (df['split'] != 'dev')]
@@ -343,13 +350,20 @@ def generate_stats_report(db_path, queries_csv, kb_csv):
     return output
 
 
-def main():
+def build_parser():
     import argparse
     parser = argparse.ArgumentParser(description='Statistical evaluation for multilingual RAG')
     parser.add_argument('--db', default='results/runs.db', help='Path to runs database')
     parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
     parser.add_argument('--kb', default='kb/knowledge_base.csv', help='Path to knowledge base CSV')
     parser.add_argument('--allow-exploratory', action='store_true', help='Allow exploratory databases')
+    parser.add_argument('--filter-language', help='Filter to specific language only')
+    parser.add_argument('--output', help='Output CSV path')
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     
     base_dir = Path(__file__).parent.parent
@@ -357,15 +371,18 @@ def main():
     queries_csv = base_dir / args.queries
     kb_csv = base_dir / args.kb
     
+    # Apply language filter if specified
+    language_filter = args.filter_language
+    
     if not db_path.exists():
         print(f"ERROR: Database not found: {db_path}")
-        return
+        sys.exit(1)
     if not queries_csv.exists():
         print(f"ERROR: Queries file not found: {queries_csv}")
-        return
+        sys.exit(1)
     if not kb_csv.exists():
         print(f"ERROR: KB file not found: {kb_csv}")
-        return
+        sys.exit(1)
         
     # Refuse exploratory databases unless explicitly allowed
     try:
@@ -377,11 +394,38 @@ def main():
         _conn.close()
         if _expl and not args.allow_exploratory:
             print('ERROR: Refusing to use exploratory database without --allow-exploratory.')
-            return
+            sys.exit(1)
     except Exception:
         pass
 
-    generate_stats_report(str(db_path), str(queries_csv), str(kb_csv))
+    # Require scores/outcomes rows
+    try:
+        _conn = sqlite3.connect(str(db_path))
+        _tables = {r[0] for r in _conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "scores" not in _tables:
+            print("ERROR: scores table missing")
+            _conn.close()
+            sys.exit(1)
+        _scores = _conn.execute("SELECT COUNT(*) FROM scores").fetchone()[0]
+        _outcomes = 0
+        try:
+            _outcomes = _conn.execute("SELECT COUNT(*) FROM outcomes").fetchone()[0]
+        except Exception:
+            pass
+        _conn.close()
+        if _scores == 0:
+            print("ERROR: no scores found")
+            sys.exit(1)
+        if _outcomes == 0:
+            print("ERROR: empty outcomes")
+            sys.exit(1)
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"ERROR: {e}")
+        sys.exit(1)
+
+    generate_stats_report(str(db_path), str(queries_csv), str(kb_csv), language_filter=args.filter_language)
 
 
 if __name__ == '__main__':

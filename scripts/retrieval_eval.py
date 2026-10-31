@@ -116,5 +116,10 @@ def main():
             w.writerow([emb, s["n_queries"], s["n_gold_queries"], round(s["hit_at_3"],4), s["hit_at_3_count"], round(s["distractor_in_top3_rate"],4), s["distractor_in_top3_count"], s["mean_gold_rank"]])
     print("\nSaved", OUT_JSON, OUT_CSV)
 
+def build_parser():
+    import argparse
+    return argparse.ArgumentParser(description="Retrieval-only evaluation")
+
+
 if __name__ == "__main__":
     main()
