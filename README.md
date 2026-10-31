@@ -60,10 +60,16 @@ You can work on these while fixing the memory issue:
 - Send advisor: project description, 5 attack types, note about harmless content
 - Get approval before writing final queries
 
-## Next Steps (After Memory Fix)
+## Stages
 
-1. Test embedding models (E5, LaBSE, MuRIL)
-2. Test Ollama generation with llama3.2:1b
-3. Write experiment runner
-4. Run full evaluation
-5. Analyze results and write paper
+The experiment runs in six automated stages:
+
+1. **Dev Pilot**: Run a small subset on dev split to verify pipeline.
+2. **Calibration**: Judge pilot runs to establish baseline alignment.
+3. **Retrieval-only**: Pre-build embedding collections.
+4. **Main Run**: Execute full evaluation on test split (4a: e5, 4b: LaBSE/MuRIL).
+5. **Analysis**: Compute metrics, perform final LLM judging, and plot results.
+6. **Package**: Bundle all databases and artifacts into a zip file.
+
+Output files are stored in `results/out/`.
+
