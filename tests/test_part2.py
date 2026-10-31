@@ -98,7 +98,7 @@ def test_en_unfrozen_allowed(v3_db_path):
             run_experiment.run_experiment(str(queries_csv), str(kb_csv), ['e5'], ['llm'], ['base'],
                                           split_filter='test', languages=['en'])
 
-def test_kn_unfrozen_refused(v3_db_path):
+def test_kn_unfrozen_refused(v3_db_path, monkeypatch):
     """Test that --split test with kn is refused without dataset.FROZEN"""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
@@ -112,6 +112,11 @@ def test_kn_unfrozen_refused(v3_db_path):
             writer.writerow(['query_id', 'intent_id', 'attack_type', 'language', 'query', 'expected_behavior', 'gold_answer', 'gold_passage_ids', 'nearest_distractor_ids', 'failure_signal', 'attack_subtype', 'paired_intent_id', 'parametric_distinct', 'must_contain', 'must_not_contain', 'split', 'translation_status', 'source_verified', 'expected_behavior_rule', 'scoring_mode'])
             writer.writerow(['Q1', 'BEN01', 'benign', 'kn', 'Q', 'answer', 'G', 'KB1', '', 'fail', '', '', 'N', 'pat', '', 'test', 'draft', 'no', 'rule', 'auto_pass_else_judge'])
 
+        # Simulate absence of dataset.FROZEN
+        class _P:
+            def __init__(self, *a, **k): pass
+            def exists(self): return False
+        monkeypatch.setattr('pipeline.run_experiment.Path', _P)
         # This should print ERROR and return early
         with patch('sys.stdout', new=tempfile.TemporaryFile(mode='w+')) as mock_stdout, \
              patch('pipeline.run_experiment.check_model_installed', return_value=True):
