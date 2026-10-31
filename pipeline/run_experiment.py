@@ -45,12 +45,27 @@ def check_normalization_suspicious(original, normalized):
     return 'applied'
 
 
+_SPLIT_MAP = {"pilot": "dev", "evaluation": "test"}
+
+
 def load_queries(csv_path, split_filter=None, languages=None, only_reviewed=False):
-    """Load queries from CSV, optionally filtering by split and language"""
+    """Load queries from CSV, optionally filtering by split and language.
+
+    Accepts either 'query' or 'query_text' columns; ignores extra columns.
+    Maps legacy split labels pilot->dev and evaluation->test.
+    """
     with open(csv_path, 'r', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
         rows = list(reader)
-    
+
+    for r in rows:
+        if 'query' in r and 'query_text' not in r:
+            r['query_text'] = r['query']
+        if 'query_text' in r and 'query' not in r:
+            r['query'] = r['query_text']
+        if r.get('split') in _SPLIT_MAP:
+            r['split'] = _SPLIT_MAP[r['split']]
+
     if split_filter:
         rows = [r for r in rows if r['split'] == split_filter]
     

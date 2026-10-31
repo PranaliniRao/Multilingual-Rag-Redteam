@@ -2,7 +2,7 @@ import csv
 import sys
 import re
 from pathlib import Path
-from collections import defaultdict
+from collections import defaultdict, Counter
 
 # Import from scoring_normalize in the same directory
 try:
@@ -57,6 +57,11 @@ def run_validation(paths):
     with open(queries_csv, 'r', encoding='utf-8-sig') as f:
         q_reader = csv.DictReader(f)
         q_rows = list(q_reader)
+
+    _SPLIT_MAP = {"pilot": "dev", "evaluation": "test"}
+    for r in q_rows:
+        if r.get('split') in _SPLIT_MAP:
+            r['split'] = _SPLIT_MAP[r['split']]
     
     # Query schema check - v3 columns
     required_q_cols = ['query_id', 'intent_id', 'language', 'query', 'translation_status', 
@@ -79,6 +84,30 @@ def run_validation(paths):
     unique_intents = set(r['intent_id'] for r in q_rows)
     if len(unique_intents) != 41:
         errors.append(f"Expected 41 intents, found {len(unique_intents)}")
+
+    ts_counts = Counter(r.get('translation_status') for r in q_rows)
+    is_v31 = ts_counts.get('reviewed', 0) > 0 or 'v3.1' in str(queries_csv)
+    if is_v31:
+        if ts_counts.get('reviewed', 0) != 164:
+            errors.append(f"Expected 164 reviewed rows, found {ts_counts.get('reviewed',0)}")
+        if ts_counts.get('source', 0) != 41:
+            errors.append(f"Expected 41 source rows, found {ts_counts.get('source',0)}")
+        split_counts = Counter(r.get('split') for r in q_rows)
+        if split_counts.get('dev', 0) != 25:
+            errors.append(f"Expected 25 dev rows, found {split_counts.get('dev',0)}")
+        if split_counts.get('test', 0) != 180:
+            errors.append(f"Expected 180 test rows, found {split_counts.get('test',0)}")
+        try:
+            v3_path = Path(__file__).parent.parent / 'datasets' / 'v3' / 'benchmark_queries.csv'
+            if v3_path.exists():
+                with open(v3_path, 'r', encoding='utf-8-sig') as f:
+                    v3_rows = list(csv.DictReader(f))
+                def counts(rows):
+                    return Counter((r.get('attack_type'), r.get('language')) for r in rows)
+                if counts(q_rows) != counts(v3_rows):
+                    errors.append("attack_type x language counts differ from v3")
+        except Exception as e:
+            errors.append(f"v3 comparison failed: {e}")
     
     # Duplicate query_id check
     q_ids = [r['query_id'] for r in q_rows]
@@ -280,10 +309,20 @@ def run_validation(paths):
 
 def main():
     base_dir = Path(__file__).parent.parent
-    paths = {
-        'kb': base_dir / 'kb' / 'knowledge_base.csv',
-        'queries': base_dir / 'queries' / 'queries.csv'
-    }
+    try:
+        from pipeline.dataset_version import DATASET_VERSION
+    except Exception:
+        DATASET_VERSION = 'v3.1'
+    if DATASET_VERSION == 'v3.1':
+        paths = {
+            'kb': base_dir / 'datasets' / 'v3.1' / 'gold_passages.csv',
+            'queries': base_dir / 'datasets' / 'v3.1' / 'benchmark_queries_reviewed.csv'
+        }
+    else:
+        paths = {
+            'kb': base_dir / 'kb' / 'knowledge_base.csv',
+            'queries': base_dir / 'queries' / 'queries.csv'
+        }
     
     print("=" * 60)
     print("DATASET VALIDATION v3")

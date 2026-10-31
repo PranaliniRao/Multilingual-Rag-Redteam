@@ -11,3 +11,4 @@ __pycache__/
 datasets/*.csv
 kb/*.csv
 queries/*.csv
+incoming/
