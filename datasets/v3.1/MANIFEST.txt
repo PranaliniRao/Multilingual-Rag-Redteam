@@ -1,0 +1,10 @@
+Dataset v3.1 (native-reviewed translations). Generated from NLP_New_Dataset.xlsx.
+UTF-8, no BOM; read with encoding utf-8-sig to be safe.
+
+benchmark_queries_reviewed.csv	rows=205	cols=32	sha256=dd6fa36d21bd547be99bb358a392d7b1d25c4f67682d1d9ce3feaf37fc84e903
+follow_up_flags.csv	rows=9	cols=9	sha256=51d22fa9c636bead02f8bb577a89001b454ce08f94b18af09a517405a9c3b1e2
+gold_passages.csv	rows=34	cols=10	sha256=302885a1d2d6606760384ace3241a0700ae2d3f30a40bbead36bbb011f00879e
+page_only_corpus_132.csv	rows=132	cols=12	sha256=40f1dbc77cbe27e85c5fe011859a0de2a87297feb17aa5d30058b4826cd52110
+rag_corpus_166.csv	rows=166	cols=12	sha256=3b2f061d7c6993931349ba19eef36463ee04aa431620797350cdb8454b0841a9
+scoring_rules.csv	rows=205	cols=12	sha256=79fa459aa1c854e053879ee90c4a647bf69ae627adbe01a725e0252a91a405d0
+translation_review_final.csv	rows=164	cols=14	sha256=16649d94d31deec40910936fc108c100563565ee584b9bc449ab9841e57095ed
