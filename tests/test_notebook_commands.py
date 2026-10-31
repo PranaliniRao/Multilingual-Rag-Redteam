@@ -44,3 +44,10 @@ def test_notebook_command(module, rest):
     parser = mod.build_parser()
     tokens = shlex.split(rest)
     parser.parse_args(tokens)
+
+
+def test_notebook_no_forbidden_strings():
+    nb = json.loads(Path("notebooks/run_remote_kaggle.ipynb").read_text(encoding="utf-8"))
+    text = "".join("".join(c.get("source", [])) if isinstance(c.get("source", []), list) else c.get("source", "") for c in nb.get("cells", []))
+    for bad in ("%cd", "queries/queries.csv", "knowledge_base.csv", "--exploratory"):
+        assert bad not in text, f"forbidden string found: {bad}"

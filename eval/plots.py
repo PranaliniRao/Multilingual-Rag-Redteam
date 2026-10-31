@@ -160,12 +160,17 @@ def plot_all_figures(db_path, queries_csv, output_dir="results/figures"):
         print(f"Saved empty chart: {fig_path3}")
 
 
-def main():
+def build_parser():
     import argparse
     parser = argparse.ArgumentParser(description='Generate analysis figures')
     parser.add_argument('--db', default='results/runs.db', help='Path to database')
     parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
     parser.add_argument('--output-dir', default='results/figures', help='Output figures directory')
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     
     base_dir = Path(__file__).parent.parent
