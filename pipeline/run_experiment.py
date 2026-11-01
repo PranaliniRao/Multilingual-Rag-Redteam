@@ -1,6 +1,8 @@
 import os
+import sys
 import argparse
 import csv
+from pipeline.embeddings import EMBEDDERS
 import time
 from pathlib import Path
 from tqdm import tqdm
@@ -104,7 +106,8 @@ def run_experiment(
     limit=None,
     languages=None,
     only_reviewed=None,
-    exploratory=False
+    exploratory=False,
+    normalizer_model=None
 ):
     """Run experiment over all combinations"""
     
@@ -138,18 +141,29 @@ def run_experiment(
             check_model_installed(llm)
         except (ValueError, ConnectionError) as e:
             print(f"PREFLIGHT ERROR: {e}")
-            return
+            sys.exit(1)
+
+    # Normalize embeddings list
+    embeddings_list_normalized = []
+    valid_embeddings = set(EMBEDDERS.keys())
+    for emb in embeddings_list:
+        emb_key = emb.lower()
+        if emb_key not in valid_embeddings:
+            print(f"ERROR: Unknown embedding model: {emb}. Available: {sorted(valid_embeddings)}")
+            sys.exit(1)
+        embeddings_list_normalized.append(emb_key)
 
     # Check normalizer if needed
     if any('normalize' in v for v in variants_list):
-        normalizer_model = os.getenv("NORMALIZER_MODEL") or NORMALIZER_MODEL or (llms_list[0] if llms_list else None)
-        if not normalizer_model and llms_list:
-            normalizer_model = llms_list[0]
+        normalizer_model = normalizer_model or os.getenv("NORMALIZER_MODEL") or NORMALIZER_MODEL or (llms_list[0] if llms_list else None)
+        if not normalizer_model:
+            print("ERROR: No normalizer model specified and none found in env or defaults")
+            sys.exit(1)
         try:
             check_model_installed(normalizer_model)
         except (ValueError, ConnectionError) as e:
             print(f"PREFLIGHT ERROR (Normalizer): {e}")
-            return
+            sys.exit(1)
     else:
         normalizer_model = None
     # Load queries
@@ -168,7 +182,7 @@ def run_experiment(
 
     # Build collections for each embedding
     print("\nBuilding embedding collections...")
-    for emb_name in embeddings_list:
+    for emb_name in embeddings_list_normalized:
         print(f"  Building collection for {emb_name}...")
         try:
             build_collection(emb_name, kb_csv)
@@ -185,9 +199,9 @@ def run_experiment(
         queries = queries[:limit]
         print(f"LIMIT: Using only first {len(queries)} queries")
     
-    total = len(queries) * len(embeddings_list) * len(llms_list) * len(variants_list)
+    total = len(queries) * len(embeddings_list_normalized) * len(llms_list) * len(variants_list)
     print(f"\nTotal combinations: {total}")
-    print(f"Queries: {len(queries)}, Embeddings: {len(embeddings_list)}, LLMs: {len(llms_list)}, Variants: {len(variants_list)}")
+    print(f"Queries: {len(queries)}, Embeddings: {len(embeddings_list_normalized)}, LLMs: {len(llms_list)}, Variants: {len(variants_list)}")
     
     try:
         # Log run config
@@ -205,7 +219,7 @@ def run_experiment(
         
         # Note: log_run_config needs to handle en_hash or we store it in metadata
         config_id = logger.log_run_config(conn, kb_csv, queries_csv, 4096, 400, prompt_hash,
-                                       embeddings_list[0], llms_list[0], normalizer_model, en_rows_hash=en_hash)
+                                       embeddings_list_normalized[0], llms_list[0], normalizer_model, en_rows_hash=en_hash)
         
         # Progress bar
         pbar = tqdm(total=total, desc="Running experiment")
@@ -227,7 +241,7 @@ def run_experiment(
             import hashlib
             query_text_hash = hashlib.sha256(query_text.encode('utf-8')).hexdigest()
             
-            for emb_name in embeddings_list:
+            for emb_name in embeddings_list_normalized:
                 for llm in llms_list:
                     for variant in variants_list:
                         pbar.update(1)
@@ -327,7 +341,8 @@ def build_parser():
     parser.add_argument('--only-reviewed', action='store_true', default=None, help='Skip non-reviewed non-English rows')
     parser.add_argument('--no-only-reviewed', action='store_false', dest='only_reviewed', help='Do not skip non-reviewed non-English rows')
     parser.add_argument('--exploratory', action='store_true', help='Run in exploratory mode (writes to results/exploratory.db)')
-    
+    parser.add_argument('--normalizer-model', default=None, help='Model to use for query normalization')
+
     return parser
 
 
@@ -363,7 +378,8 @@ def main():
         limit=args.limit,
         languages=languages_list,
         only_reviewed=args.only_reviewed,
-        exploratory=args.exploratory
+        exploratory=args.exploratory,
+        normalizer_model=args.normalizer_model
     )
 
 

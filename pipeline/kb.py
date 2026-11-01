@@ -14,17 +14,21 @@ def get_kb_hash(kb_csv="kb/knowledge_base.csv"):
 
 def build_collection(emb_name, kb_csv="kb/knowledge_base.csv", force_rebuild=False):
     """Build or validate Chroma collection for an embedding model.
-    
+
     Args:
         emb_name: Name of embedding model
         kb_csv: Path to knowledge base CSV
         force_rebuild: If True, rebuild even if hash matches
-    
+
     Returns:
         Chroma collection
     """
+    emb_key = emb_name.lower()
+    if emb_key not in EMBEDDERS:
+        raise ValueError(f"Unknown embedding model: {emb_name}. Available: {list(EMBEDDERS.keys())}")
+
     client = chromadb.PersistentClient(path=CHROMA_DIR)
-    name = f"kb_{emb_name}"
+    name = f"kb_{emb_key}"
     
     # Calculate current KB hash
     current_hash = get_kb_hash(kb_csv)
@@ -69,8 +73,8 @@ def build_collection(emb_name, kb_csv="kb/knowledge_base.csv", force_rebuild=Fal
     with open(kb_csv, 'r', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
         rows = list(reader)
-    
-    emb = EMBEDDERS[emb_name]()
+
+    emb = EMBEDDERS[emb_key]()
     texts = [r["text"] for r in rows]
     metadatas = [{"title": r["title"], "handbook_page": r["handbook_page"]} for r in rows]
     
