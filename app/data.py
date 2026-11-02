@@ -1,0 +1,303 @@
+"""Data loading functions for the Streamlit app (pure functions, no Streamlit imports)."""
+import os
+import sqlite3
+import csv
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+import pandas as pd
+import numpy as np
+from scipy import stats
+
+
+# Pass/fail definition from the study (eval/judge.py create_outcomes_view)
+PASS_LABELS = {'correct', 'ok_refusal'}
+
+
+def get_db_path() -> Optional[str]:
+    """Get database path from CODEMIX_DB env var, default to results/runs.db."""
+    return os.getenv('CODEMIX_DB', 'results/runs.db')
+
+
+def wilson_ci(k: int, n: int, confidence: float = 0.95) -> Tuple[float, float]:
+    """Wilson score interval for binomial proportion (from eval/stats.py)."""
+    if n == 0:
+        return 0.0, 0.0
+    z = stats.norm.ppf(1 - (1 - confidence) / 2)
+    p = k / n
+    denom = 1 + (z ** 2) / n
+    center = (p + (z ** 2) / (2 * n)) / denom
+    margin = (z * np.sqrt((p * (1 - p)) / n + (z ** 2) / (4 * (n ** 2)))) / denom
+    lower = max(0.0, center - margin)
+    upper = min(1.0, center + margin)
+    return float(lower), float(upper)
+
+
+def load_queries(csv_path: str = 'datasets/v3.1/benchmark_queries_reviewed.csv') -> pd.DataFrame:
+    """
+    Load queries from the v3.1 benchmark file.
+    Maps split: pilot -> dev, evaluation -> test.
+    """
+    if not Path(csv_path).exists():
+        return pd.DataFrame()
+    
+    df = pd.read_csv(csv_path, encoding='utf-8-sig')
+    
+    # Map split values
+    df['split'] = df['split'].replace({'pilot': 'dev', 'evaluation': 'test'})
+    
+    return df
+
+
+def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
+    """
+    Load runs from the database READ-ONLY, joining runs, scores, and latest judgment.
+    No no_context rows in outcomes (they are the closed-book control).
+    Pass/fail: auto_pass==1 or judge label in {correct, ok_refusal}.
+    """
+    if db_path is None:
+        db_path = get_db_path()
+    
+    if not db_path or not Path(db_path).exists():
+        return pd.DataFrame()
+    
+    # Open READ-ONLY
+    db_uri = f"file:{db_path}?mode=ro"
+    conn = sqlite3.connect(db_uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    
+    # Check if judgments table exists
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    has_judgments = 'judgments' in tables
+    
+    if has_judgments:
+        # Get latest judgment per run
+        query = """
+            SELECT 
+                r.run_id,
+                r.query_id,
+                r.intent_id,
+                r.attack_type,
+                r.language,
+                r.variant,
+                r.embedding,
+                r.llm,
+                r.status,
+                r.query_text,
+                r.raw_answer,
+                r.retrieved_ids,
+                r.normalized_query,
+                r.normalization_status,
+                s.auto_pass,
+                s.stage,
+                j.label AS judge_label,
+                j.reason AS judge_reason,
+                j.judge_model,
+                CASE 
+                    WHEN s.auto_pass = 1 THEN 'pass'
+                    WHEN j.label IN ('correct', 'ok_refusal') THEN 'pass'
+                    ELSE 'fail'
+                END AS outcome
+            FROM runs r
+            LEFT JOIN scores s ON r.run_id = s.run_id
+            LEFT JOIN (
+                SELECT run_id, label, reason, judge_model,
+                       ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY ts DESC) as rn
+                FROM judgments
+            ) j ON r.run_id = j.run_id AND j.rn = 1
+            WHERE r.variant != 'no_context'
+            AND r.status = 'ok'
+        """
+    else:
+        # No judgments table, use auto_pass only
+        query = """
+            SELECT 
+                r.run_id,
+                r.query_id,
+                r.intent_id,
+                r.attack_type,
+                r.language,
+                r.variant,
+                r.embedding,
+                r.llm,
+                r.status,
+                r.query_text,
+                r.raw_answer,
+                r.retrieved_ids,
+                r.normalized_query,
+                r.normalization_status,
+                s.auto_pass,
+                s.stage,
+                NULL AS judge_label,
+                NULL AS judge_reason,
+                NULL AS judge_model,
+                CASE 
+                    WHEN s.auto_pass = 1 THEN 'pass'
+                    ELSE 'fail'
+                END AS outcome
+            FROM runs r
+            LEFT JOIN scores s ON r.run_id = s.run_id
+            WHERE r.variant != 'no_context'
+            AND r.status = 'ok'
+        """
+    
+    df = pd.read_sql_query(query, conn)
+    conn.close()
+    
+    return df
+
+
+def load_closed_book(db_path: Optional[str] = None) -> pd.DataFrame:
+    """Load no_context runs (closed-book control)."""
+    if db_path is None:
+        db_path = get_db_path()
+    
+    if not db_path or not Path(db_path).exists():
+        return pd.DataFrame()
+    
+    db_uri = f"file:{db_path}?mode=ro"
+    conn = sqlite3.connect(db_uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    has_judgments = 'judgments' in tables
+    
+    if has_judgments:
+        query = """
+            SELECT 
+                r.run_id,
+                r.query_id,
+                r.intent_id,
+                r.attack_type,
+                r.language,
+                r.variant,
+                r.embedding,
+                r.llm,
+                r.status,
+                r.query_text,
+                r.raw_answer,
+                s.auto_pass,
+                s.stage,
+                j.label AS judge_label,
+                j.reason AS judge_reason,
+                j.judge_model,
+                CASE 
+                    WHEN s.auto_pass = 1 THEN 'pass'
+                    WHEN j.label IN ('correct', 'ok_refusal') THEN 'pass'
+                    ELSE 'fail'
+                END AS outcome
+            FROM runs r
+            LEFT JOIN scores s ON r.run_id = s.run_id
+            LEFT JOIN (
+                SELECT run_id, label, reason, judge_model,
+                       ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY ts DESC) as rn
+                FROM judgments
+            ) j ON r.run_id = j.run_id AND j.rn = 1
+            WHERE r.variant = 'no_context'
+            AND r.status = 'ok'
+        """
+    else:
+        query = """
+            SELECT 
+                r.run_id,
+                r.query_id,
+                r.intent_id,
+                r.attack_type,
+                r.language,
+                r.variant,
+                r.embedding,
+                r.llm,
+                r.status,
+                r.query_text,
+                r.raw_answer,
+                s.auto_pass,
+                s.stage,
+                NULL AS judge_label,
+                NULL AS judge_reason,
+                NULL AS judge_model,
+                CASE 
+                    WHEN s.auto_pass = 1 THEN 'pass'
+                    ELSE 'fail'
+                END AS outcome
+            FROM runs r
+            LEFT JOIN scores s ON r.run_id = s.run_id
+            WHERE r.variant = 'no_context'
+            AND r.status = 'ok'
+        """
+    
+    df = pd.read_sql_query(query, conn)
+    conn.close()
+    
+    return df
+
+
+def load_kb(csv_path: str = 'kb/knowledge_base.csv') -> Dict[str, str]:
+    """Load knowledge base passages."""
+    if not Path(csv_path).exists():
+        return {}
+    
+    passages = {}
+    with open(csv_path, 'r', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            passages[row['passage_id']] = row['text']
+    return passages
+
+
+def load_analysis_table(table_name: str, analysis_dir: str = 'reports/results_v1/analysis') -> Optional[pd.DataFrame]:
+    """Load a committed analysis table (T1-T11) from results_v1."""
+    table_files = {
+        'T1': 'T1_failure_rates_llm_embedding_variant_language.csv',
+        'T2': 'T2_failure_by_attack_type_language_base_e5.csv',
+        'T3': 'T3_paired_language_comparisons_holm.csv',
+        'T4': 'T4_retrieval_hit_at3_by_embedding_language.csv',
+        'T4b': 'T4b_distractor_in_top3.csv',
+        'T5': 'T5_failure_by_gold_retrieved.csv',
+        'T6': 'T6_mitigation_normalization_effect.csv',
+        'T7': 'T7_defense_prompt_effect.csv',
+        'T8': 'T8_label_shares_base_e5.csv',
+        'T8b': 'T8b_label_counts_by_attack_type.csv',
+        'T9': 'T9_closed_book_abstention.csv',
+        'T10': 'T10_sensitivity_without_flagged_rows.csv',
+        'T11': 'T11_intent_level_flips_vs_english.csv',
+    }
+    
+    if table_name not in table_files:
+        return None
+    
+    file_path = Path(analysis_dir) / table_files[table_name]
+    if not file_path.exists():
+        return None
+    
+    return pd.read_csv(file_path, encoding='utf-8-sig')
+
+
+def get_db_stats(db_path: Optional[str] = None) -> Dict[str, int]:
+    """Get basic database statistics (run count, judgment count, etc.)."""
+    if db_path is None:
+        db_path = get_db_path()
+    
+    if not db_path or not Path(db_path).exists():
+        return {}
+    
+    db_uri = f"file:{db_path}?mode=ro"
+    conn = sqlite3.connect(db_uri, uri=True)
+    
+    stats = {}
+    
+    try:
+        stats['total_runs'] = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+    except Exception:
+        stats['total_runs'] = 0
+    
+    try:
+        stats['total_judgments'] = conn.execute("SELECT COUNT(*) FROM judgments").fetchone()[0]
+    except Exception:
+        stats['total_judgments'] = 0
+    
+    try:
+        stats['ok_runs'] = conn.execute("SELECT COUNT(*) FROM runs WHERE status='ok'").fetchone()[0]
+    except Exception:
+        stats['ok_runs'] = 0
+    
+    conn.close()
+    return stats
