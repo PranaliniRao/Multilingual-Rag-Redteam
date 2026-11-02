@@ -1,0 +1,57 @@
+"""Streamlit app for the multilingual RAG red-teaming study."""
+import streamlit as st
+from streamlit.navigation import Page
+from pathlib import Path
+
+st.set_page_config(
+    page_title="Multilingual RAG Red-Teaming",
+    page_icon="🔍",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Import views
+from app.views import overview, results, question_explorer, dataset, methods
+
+# Define pages
+pages = [
+    Page("app/views/overview.py", "Overview", "📊"),
+    Page("app/views/results.py", "Results", "📈"),
+    Page("app/views/question_explorer.py", "Question Explorer", "🔍"),
+    Page("app/views/dataset.py", "Dataset", "📚"),
+    Page("app/views/methods.py", "Methods and Limits", "⚙️"),
+]
+
+pg = st.navigation(pages)
+
+# Footer info
+def render_footer():
+    """Render footer with dataset version, DB path, and row counts."""
+    from app import data
+    
+    db_path = data.get_db_path()
+    stats = data.get_db_stats()
+    
+    st.divider()
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        st.caption(f"Dataset: v3.1")
+    
+    with col2:
+        if db_path and Path(db_path).exists():
+            st.caption(f"DB: {db_path}")
+        else:
+            st.caption("DB: Not available")
+    
+    with col3:
+        if stats:
+            st.caption(f"Runs: {stats.get('total_runs', 0)} | Judgments: {stats.get('total_judgments', 0)}")
+        else:
+            st.caption("Runs: N/A | Judgments: N/A")
+
+# Run the selected page
+pg.run()
+
+# Render footer at the bottom
+render_footer()
