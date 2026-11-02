@@ -63,24 +63,24 @@ def render():
             if not base_e5.empty:
                 # Pool both models
                 lang_summary = base_e5.groupby('language').agg({
-                    'failures': 'sum',
-                    'total': 'sum'
+                    'fails': 'sum',
+                    'n': 'sum'
                 }).reset_index()
-                lang_summary['failure_rate'] = lang_summary['failures'] / lang_summary['total']
+                lang_summary['failure_rate'] = lang_summary['fails'] / lang_summary['n']
                 
                 # Calculate Wilson CIs
                 lang_summary['ci_lower'] = lang_summary.apply(
-                    lambda r: data.wilson_ci(r['failures'], r['total'])[0], axis=1
+                    lambda r: data.wilson_ci(r['fails'], r['n'])[0], axis=1
                 )
                 lang_summary['ci_upper'] = lang_summary.apply(
-                    lambda r: data.wilson_ci(r['failures'], r['total'])[1], axis=1
+                    lambda r: data.wilson_ci(r['fails'], r['n'])[1], axis=1
                 )
                 
                 # Plot
                 chart = alt.Chart(lang_summary).mark_bar().encode(
                     x=alt.X('language:N', title='Language'),
                     y=alt.Y('failure_rate:Q', title='Failure Rate', scale=alt.Scale(domain=[0, 1])),
-                    tooltip=['language', 'failure_rate', 'failures', 'total', 'ci_lower', 'ci_upper']
+                    tooltip=['language', 'failure_rate', 'fails', 'n', 'ci_lower', 'ci_upper']
                 ).properties(width=600, height=400)
                 
                 error_bars = chart.mark_errorbar().encode(

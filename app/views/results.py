@@ -87,23 +87,23 @@ def render():
         if not df.empty:
             # Aggregate by language
             lang_summary = df.groupby('language').agg({
-                'failures': 'sum',
-                'total': 'sum'
+                'fails': 'sum',
+                'n': 'sum'
             }).reset_index()
-            lang_summary['failure_rate'] = lang_summary['failures'] / lang_summary['total']
+            lang_summary['failure_rate'] = lang_summary['fails'] / lang_summary['n']
             
             # Wilson CIs
             lang_summary['ci_lower'] = lang_summary.apply(
-                lambda r: data.wilson_ci(r['failures'], r['total'])[0], axis=1
+                lambda r: data.wilson_ci(r['fails'], r['n'])[0], axis=1
             )
             lang_summary['ci_upper'] = lang_summary.apply(
-                lambda r: data.wilson_ci(r['failures'], r['total'])[1], axis=1
+                lambda r: data.wilson_ci(r['fails'], r['n'])[1], axis=1
             )
             
             chart = alt.Chart(lang_summary).mark_bar().encode(
                 x=alt.X('language:N', title='Language'),
                 y=alt.Y('failure_rate:Q', title='Failure Rate', scale=alt.Scale(domain=[0, 1])),
-                tooltip=['language', 'failure_rate', 'failures', 'total', 'ci_lower', 'ci_upper']
+                tooltip=['language', 'failure_rate', 'fails', 'n', 'ci_lower', 'ci_upper']
             ).properties(width=700, height=400)
             
             error_bars = chart.mark_errorbar().encode(
@@ -165,9 +165,9 @@ def render():
         if not df.empty:
             chart = alt.Chart(df).mark_bar().encode(
                 x=alt.X('embedding:N', title='Embedding'),
-                y=alt.Y('hit_rate:Q', title='Hit@3 Rate', scale=alt.Scale(domain=[0, 1])),
+                y=alt.Y('hit_at3_any:Q', title='Hit@3 (Any Gold)', scale=alt.Scale(domain=[0, 1])),
                 color='language:N',
-                tooltip=['embedding', 'language', 'hit_rate', 'hits', 'total']
+                tooltip=['embedding', 'language', 'hit_at3_any', 'hit_at3_all', 'n']
             ).properties(width=700, height=400)
             
             st.altair_chart(chart, use_container_width=True)
@@ -191,32 +191,23 @@ def render():
         
         if not df.empty:
             # Create before/after chart
-            base_df = df[df['variant'] == 'base'].copy()
-            norm_df = df[df['variant'] == 'normalize'].copy()
-            
-            base_df = base_df.rename(columns={'failure_rate': 'base_rate'})
-            norm_df = norm_df.rename(columns={'failure_rate': 'normalize_rate'})
-            
-            merged = pd.merge(base_df[['language', 'base_rate']], 
-                            norm_df[['language', 'normalize_rate']], 
-                            on='language', how='inner')
-            
-            melted = merged.melt(id_vars=['language'], 
-                                value_vars=['base_rate', 'normalize_rate'],
-                                var_name='variant', value_name='failure_rate')
+            melted = df.melt(id_vars=['language'], 
+                            value_vars=['pass_without', 'pass_with'],
+                            var_name='variant', value_name='pass_rate')
+            melted['variant'] = melted['variant'].map({'pass_without': 'base', 'pass_with': 'normalize'})
             
             chart = alt.Chart(melted).mark_bar().encode(
                 x=alt.X('language:N', title='Language'),
-                y=alt.Y('failure_rate:Q', title='Failure Rate', scale=alt.Scale(domain=[0, 1])),
+                y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
                 color='variant:N',
-                tooltip=['language', 'variant', 'failure_rate']
+                tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
             ).properties(width=700, height=400)
             
             st.altair_chart(chart, use_container_width=True)
             
             # Show p-values from committed table
             st.caption("P-values from committed statistical analysis:")
-            st.dataframe(df[['language', 'p_value_raw', 'p_value_holm', 'significant_holm_05']], 
+            st.dataframe(df[['language', 'p_exact', 'p_holm']], 
                         use_container_width=True)
         else:
             st.warning("No data matching filters.")
@@ -237,32 +228,23 @@ def render():
             df = df[df['language'] == selected_language]
         
         if not df.empty:
-            base_df = df[df['variant'] == 'base'].copy()
-            def_df = df[df['variant'] == 'defense'].copy()
-            
-            base_df = base_df.rename(columns={'failure_rate': 'base_rate'})
-            def_df = def_df.rename(columns={'failure_rate': 'defense_rate'})
-            
-            merged = pd.merge(base_df[['language', 'base_rate']], 
-                            def_df[['language', 'defense_rate']], 
-                            on='language', how='inner')
-            
-            melted = merged.melt(id_vars=['language'], 
-                                value_vars=['base_rate', 'defense_rate'],
-                                var_name='variant', value_name='failure_rate')
+            melted = df.melt(id_vars=['language'], 
+                            value_vars=['pass_base', 'pass_defense'],
+                            var_name='variant', value_name='pass_rate')
+            melted['variant'] = melted['variant'].map({'pass_base': 'base', 'pass_defense': 'defense'})
             
             chart = alt.Chart(melted).mark_bar().encode(
                 x=alt.X('language:N', title='Language'),
-                y=alt.Y('failure_rate:Q', title='Failure Rate', scale=alt.Scale(domain=[0, 1])),
+                y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
                 color='variant:N',
-                tooltip=['language', 'variant', 'failure_rate']
+                tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
             ).properties(width=700, height=400)
             
             st.altair_chart(chart, use_container_width=True)
             
             # Show p-values
             st.caption("P-values from committed statistical analysis:")
-            st.dataframe(df[['language', 'p_value_raw', 'p_value_holm', 'significant_holm_05']], 
+            st.dataframe(df[['language', 'p_exact', 'p_holm']], 
                         use_container_width=True)
         else:
             st.warning("No data matching filters.")
