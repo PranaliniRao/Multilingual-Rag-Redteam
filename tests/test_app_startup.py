@@ -51,7 +51,7 @@ def test_app_startup_with_fake_db_subprocess():
         os.environ['PYTHONPATH'] = ''  # Remove PYTHONPATH to test real behavior
         os.environ['CODEMIX_DB'] = db_path
         
-        result = stv.AppTest.from_file(str(app_path)).run()
+        result = stv.AppTest.from_file(str(app_path)).run(timeout=10)
         assert not result.exception, f"App startup failed: {result.exception}"
         assert result.main is not None, "App did not render main block"
     finally:
@@ -79,7 +79,7 @@ def test_app_startup_no_db_subprocess():
         os.environ['PYTHONPATH'] = ''
         os.environ['CODEMIX_DB'] = tempfile.mktemp(suffix='.db')
         
-        result = stv.AppTest.from_file(str(app_path)).run()
+        result = stv.AppTest.from_file(str(app_path)).run(timeout=10)
         assert not result.exception, f"App startup failed: {result.exception}"
         assert result.main is not None, "App did not render main block"
     finally:

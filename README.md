@@ -64,16 +64,26 @@ streamlit run app/streamlit_app.py
 ```
 
 ### Pages
+- **Guided Tour**: Five-step walkthrough of key findings with charts
 - **Overview**: Headline metrics, failure rate by language, key findings
 - **Results**: Filtered charts with confidence intervals and p-values
 - **Question Explorer**: Intent-based exploration with answer details
+- **Try a Question**: Live RAG with retrieval and generation (requires Ollama)
 - **Dataset**: Filterable table of 205 questions with CSV download
 - **Methods and Limits**: Judge reliability, dataset status, known limitations
+
+### Live Features
+The "Try a Question" page requires Ollama to be running with at least one model installed:
+```bash
+ollama serve
+ollama pull llama3.2:1b  # or any other model
+```
 
 ### Environment
 - Set `CODEMIX_DB` environment variable to point to a different database (defaults to `results/runs.db`)
 - The app opens the database READ-ONLY and never writes to it
 - By default, the app binds to localhost only for security. Use `-Share` switch to make it accessible from the local network.
+- Embedding models are loaded on-demand and cached (about 15 GB RAM per model).
 
 ## Acknowledgment
 [Placeholder]
