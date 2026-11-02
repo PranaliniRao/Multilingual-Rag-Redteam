@@ -8,5 +8,8 @@ font = "sans serif"
 [client]
 showErrorDetails = false
 
+[server]
+address = "localhost"
+
 [logger]
 level = "info"

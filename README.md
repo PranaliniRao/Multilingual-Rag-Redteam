@@ -52,8 +52,11 @@ pip install -r requirements-app.txt
 
 ### Running
 ```powershell
-# PowerShell
+# PowerShell (localhost only)
 .\scripts\run_app.ps1
+
+# PowerShell (accessible from local network)
+.\scripts\run_app.ps1 -Share
 
 # Or manually
 .\venv\Scripts\Activate
@@ -70,6 +73,7 @@ streamlit run app/streamlit_app.py
 ### Environment
 - Set `CODEMIX_DB` environment variable to point to a different database (defaults to `results/runs.db`)
 - The app opens the database READ-ONLY and never writes to it
+- By default, the app binds to localhost only for security. Use `-Share` switch to make it accessible from the local network.
 
 ## Acknowledgment
 [Placeholder]
