@@ -17,13 +17,15 @@ st.set_page_config(
 )
 
 # Import views
-from app.views import overview, results, question_explorer, dataset, methods
+from app.views import overview, results, question_explorer, dataset, methods, try_question, guided_tour
 
 # Define pages using st.Page with callable functions
 pages = [
+    st.Page(guided_tour.render, title="Guided Tour", icon="🎯", url_path="guided-tour"),
     st.Page(overview.render, title="Overview", icon="📊", url_path="overview"),
     st.Page(results.render, title="Results", icon="📈", url_path="results"),
     st.Page(question_explorer.render, title="Question Explorer", icon="🔍", url_path="question-explorer"),
+    st.Page(try_question.render, title="Try a Question", icon="⚡", url_path="try-question"),
     st.Page(dataset.render, title="Dataset", icon="📚", url_path="dataset"),
     st.Page(methods.render, title="Methods and Limits", icon="⚙️", url_path="methods"),
 ]
