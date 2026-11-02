@@ -41,7 +41,7 @@ def test_app_starts_with_fake_db():
     os.environ['CODEMIX_DB'] = db_path
     
     try:
-        result = stv.AppTest.from_file("app/streamlit_app.py").run()
+        result = stv.AppTest.from_file("../app/streamlit_app.py").run()
         assert not result.exception
         # Check that the main block exists (app rendered)
         assert result.main is not None
@@ -53,9 +53,9 @@ def test_app_starts_with_fake_db():
 def test_app_starts_no_db():
     """Test app starts with no database."""
     os.environ['CODEMIX_DB'] = tempfile.mktemp(suffix='.db')
-    
+
     try:
-        result = stv.AppTest.from_file("app/streamlit_app.py").run()
+        result = stv.AppTest.from_file("../app/streamlit_app.py").run()
         assert not result.exception
         # Check that the main block exists (app rendered)
         assert result.main is not None
