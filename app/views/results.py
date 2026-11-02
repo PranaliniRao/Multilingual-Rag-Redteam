@@ -136,14 +136,14 @@ def render():
                 heatmap = alt.Chart(df).mark_rect().encode(
                     x=alt.X('attack_type:N', title='Attack Type'),
                     y=alt.Y('language:N', title='Language'),
-                    color=alt.Color('failure_rate:Q', scale=alt.Scale(domain=[0, 1], scheme='redyellowgreen')),
-                    tooltip=['attack_type', 'language', 'failure_rate', 'failures', 'total']
+                    color=alt.Color('fail_rate:Q', scale=alt.Scale(domain=[0, 1], scheme='redyellowgreen')),
+                    tooltip=['attack_type:N', 'language:N', 'fail_rate:Q', 'fails:Q', 'n:Q']
                 ).properties(width=700, height=300)
                 
                 text = heatmap.mark_text(baseline='middle').encode(
-                    text=alt.Text('failure_rate:Q', format='.2f'),
+                    text=alt.Text('fail_rate:Q', format='.2f'),
                     color=alt.condition(
-                        alt.datum.failure_rate > 0.5,
+                        alt.datum.fail_rate > 0.5,
                         alt.value('white'),
                         alt.value('black')
                     )
@@ -208,8 +208,8 @@ def render():
                 chart = alt.Chart(melted).mark_bar().encode(
                     x=alt.X('language:N', title='Language'),
                     y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
-                    color='variant:N',
-                    tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
+                    color=alt.Color('variant:N'),
+                    tooltip=['language:N', 'variant:N', 'pass_rate:Q']
                 ).properties(width=700, height=400)
                 
                 st.altair_chart(chart, width='stretch')
@@ -246,8 +246,8 @@ def render():
                 chart = alt.Chart(melted).mark_bar().encode(
                     x=alt.X('language:N', title='Language'),
                     y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
-                    color='variant:N',
-                    tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
+                    color=alt.Color('variant:N'),
+                    tooltip=['language:N', 'variant:N', 'pass_rate:Q']
                 ).properties(width=700, height=400)
                 
                 st.altair_chart(chart, width='stretch')

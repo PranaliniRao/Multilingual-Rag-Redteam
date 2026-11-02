@@ -109,7 +109,7 @@ def render():
             chart = alt.Chart(lang_summary).mark_bar().encode(
                 x=alt.X('language:N', title='Language'),
                 y=alt.Y('failure_rate:Q', title='Failure Rate', scale=alt.Scale(domain=[0, 1])),
-                tooltip=['language', 'failure_rate', 'fails', 'n']
+                tooltip=['language:N', 'failure_rate:Q', 'fails:Q', 'n:Q']
             ).properties(width=700, height=400)
             
             st.altair_chart(chart, width='stretch')
@@ -123,8 +123,8 @@ def render():
             chart = alt.Chart(lang_summary).mark_bar().encode(
                 x=alt.X('embedding:N', title='Embedding'),
                 y=alt.Y('hit_at3_any:Q', title='Hit@3 (Any Gold)', scale=alt.Scale(domain=[0, 1])),
-                color='language:N',
-                tooltip=['embedding', 'language', 'hit_at3_any']
+                color=alt.Color('language:N'),
+                tooltip=['embedding:N', 'language:N', 'hit_at3_any:Q']
             ).properties(width=700, height=400)
             
             st.altair_chart(chart, width='stretch')
@@ -144,8 +144,8 @@ def render():
             chart = alt.Chart(melted).mark_bar().encode(
                 x=alt.X('language:N', title='Language'),
                 y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
-                color='variant:N',
-                tooltip=['language', 'variant', 'pass_rate']
+                color=alt.Color('variant:N'),
+                tooltip=['language:N', 'variant:N', 'pass_rate:Q']
             ).properties(width=700, height=400)
             
             st.altair_chart(chart, width='stretch')
