@@ -1,6 +1,13 @@
 """Streamlit app for the multilingual RAG red-teaming study."""
-import streamlit as st
+import sys
 from pathlib import Path
+
+# Add project root to sys.path (streamlit run only adds app/ to path)
+project_root = Path(__file__).resolve().parents[1]
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
+
+import streamlit as st
 
 st.set_page_config(
     page_title="Multilingual RAG Red-Teaming",

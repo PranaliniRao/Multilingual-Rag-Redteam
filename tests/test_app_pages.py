@@ -8,6 +8,9 @@ pytest.importorskip("streamlit")
 
 import streamlit.testing.v1 as stv
 
+# Absolute path to app_pages directory
+APP_PAGES_DIR = Path(__file__).parent / "app_pages"
+
 
 def test_dataset_csv_encoding():
     """Test that CSV download uses utf-8-sig for Excel compatibility."""
@@ -48,7 +51,7 @@ def test_overview_page_with_fake_db():
     os.environ['CODEMIX_DB'] = db_path
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/overview.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "overview.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -61,7 +64,7 @@ def test_overview_page_no_db():
     os.environ['CODEMIX_DB'] = tempfile.mktemp(suffix='.db')
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/overview.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "overview.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -98,7 +101,7 @@ def test_results_page_with_fake_db():
     os.environ['CODEMIX_DB'] = db_path
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/results.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "results.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -111,7 +114,7 @@ def test_results_page_no_db():
     os.environ['CODEMIX_DB'] = tempfile.mktemp(suffix='.db')
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/results.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "results.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -148,7 +151,7 @@ def test_question_explorer_page_with_fake_db():
     os.environ['CODEMIX_DB'] = db_path
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/question_explorer.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "question_explorer.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -161,7 +164,7 @@ def test_question_explorer_page_no_db():
     os.environ['CODEMIX_DB'] = tempfile.mktemp(suffix='.db')
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/question_explorer.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "question_explorer.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -198,7 +201,7 @@ def test_dataset_page_with_fake_db():
     os.environ['CODEMIX_DB'] = db_path
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/dataset.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "dataset.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -211,7 +214,7 @@ def test_dataset_page_no_db():
     os.environ['CODEMIX_DB'] = tempfile.mktemp(suffix='.db')
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/dataset.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "dataset.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -248,7 +251,7 @@ def test_methods_page_with_fake_db():
     os.environ['CODEMIX_DB'] = db_path
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/methods.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "methods.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
@@ -261,7 +264,7 @@ def test_methods_page_no_db():
     os.environ['CODEMIX_DB'] = tempfile.mktemp(suffix='.db')
     
     try:
-        result = stv.AppTest.from_file("tests/app_pages/methods.py").run()
+        result = stv.AppTest.from_file(str(APP_PAGES_DIR / "methods.py")).run()
         assert not result.exception
         assert result.main is not None
     finally:
