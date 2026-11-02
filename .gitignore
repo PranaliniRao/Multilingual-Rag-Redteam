@@ -12,3 +12,4 @@ datasets/*.csv
 kb/*.csv
 queries/*.csv
 incoming/
+temp_extract/
