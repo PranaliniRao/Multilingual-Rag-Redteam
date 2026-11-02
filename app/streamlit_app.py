@@ -1,6 +1,5 @@
 """Streamlit app for the multilingual RAG red-teaming study."""
 import streamlit as st
-from streamlit.navigation import Page
 from pathlib import Path
 
 st.set_page_config(
@@ -13,13 +12,13 @@ st.set_page_config(
 # Import views
 from app.views import overview, results, question_explorer, dataset, methods
 
-# Define pages
+# Define pages using st.Page with callable functions
 pages = [
-    Page("app/views/overview.py", "Overview", "📊"),
-    Page("app/views/results.py", "Results", "📈"),
-    Page("app/views/question_explorer.py", "Question Explorer", "🔍"),
-    Page("app/views/dataset.py", "Dataset", "📚"),
-    Page("app/views/methods.py", "Methods and Limits", "⚙️"),
+    st.Page(overview.render, title="Overview", icon="📊", url_path="overview"),
+    st.Page(results.render, title="Results", icon="📈", url_path="results"),
+    st.Page(question_explorer.render, title="Question Explorer", icon="🔍", url_path="question-explorer"),
+    st.Page(dataset.render, title="Dataset", icon="📚", url_path="dataset"),
+    st.Page(methods.render, title="Methods and Limits", icon="⚙️", url_path="methods"),
 ]
 
 pg = st.navigation(pages)
