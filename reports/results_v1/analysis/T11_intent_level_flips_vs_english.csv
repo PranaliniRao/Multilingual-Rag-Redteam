@@ -1,0 +1,9 @@
+llm,language,intents,en_pass_other_fail,en_fail_other_pass
+gemma2:9b,kn,36,5,0
+gemma2:9b,kn-en,36,4,0
+gemma2:9b,hi,36,4,2
+gemma2:9b,hi-en,36,3,0
+llama3.1:8b,kn,36,8,5
+llama3.1:8b,kn-en,36,7,1
+llama3.1:8b,hi,36,5,4
+llama3.1:8b,hi-en,36,2,4

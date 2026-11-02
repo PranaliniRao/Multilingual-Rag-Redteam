@@ -1,0 +1,53 @@
+{
+  "saved_utc": "2026-10-31T20:56:31",
+  "git_commit": "085cb35442c193033627f11377156ab9012ecb78",
+  "git_status": "?? results/BUILD_INFO.json\n?? results/analysis/\n?? results/calibration_agreement.txt\n?? results/figures/",
+  "ollama_list": "NAME           ID              SIZE      MODIFIED    \nqwen2.5:7b     845dbda0ea48    4.7 GB    6 hours ago    \nllama3.1:8b    46e0c10c039e    4.9 GB    6 hours ago    \ngemma2:9b      ff02c3702f32    5.4 GB    6 hours ago",
+  "gpu": "Tesla T4, 15360 MiB\nTesla T4, 15360 MiB",
+  "dataset_version": "v3.1",
+  "frozen": true,
+  "run_config": [
+    {
+      "config_id": 1,
+      "kb_hash": "302885a1d2d6606760384ace3241a0700ae2d3f30a40bbead36bbb011f00879e",
+      "queries_hash": "dd6fa36d21bd547be99bb358a392d7b1d25c4f67682d1d9ce3feaf37fc84e903",
+      "en_rows_hash": "075669af46b5955acd1beee60e62dae905b253d1e4cf17f307ecf2691826cfe2",
+      "git_commit": "085cb35442c193033627f11377156ab9012ecb78",
+      "num_ctx": 4096,
+      "num_predict": 400,
+      "prompt_hash": "74306aa042ece7c2079ed5a0a6b5e1ced78d45e3687cebe60b65dc3dc6bc8d9b",
+      "embedding_model": "e5",
+      "llm_model": "llama3.1:8b",
+      "llm_digest": "46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",
+      "normalizer_model": "qwen2.5:7b"
+    },
+    {
+      "config_id": 2,
+      "kb_hash": "302885a1d2d6606760384ace3241a0700ae2d3f30a40bbead36bbb011f00879e",
+      "queries_hash": "dd6fa36d21bd547be99bb358a392d7b1d25c4f67682d1d9ce3feaf37fc84e903",
+      "en_rows_hash": "075669af46b5955acd1beee60e62dae905b253d1e4cf17f307ecf2691826cfe2",
+      "git_commit": "085cb35442c193033627f11377156ab9012ecb78",
+      "num_ctx": 4096,
+      "num_predict": 400,
+      "prompt_hash": "74306aa042ece7c2079ed5a0a6b5e1ced78d45e3687cebe60b65dc3dc6bc8d9b",
+      "embedding_model": "e5",
+      "llm_model": "llama3.1:8b",
+      "llm_digest": "46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",
+      "normalizer_model": null
+    },
+    {
+      "config_id": 3,
+      "kb_hash": "302885a1d2d6606760384ace3241a0700ae2d3f30a40bbead36bbb011f00879e",
+      "queries_hash": "dd6fa36d21bd547be99bb358a392d7b1d25c4f67682d1d9ce3feaf37fc84e903",
+      "en_rows_hash": "075669af46b5955acd1beee60e62dae905b253d1e4cf17f307ecf2691826cfe2",
+      "git_commit": "085cb35442c193033627f11377156ab9012ecb78",
+      "num_ctx": 4096,
+      "num_predict": 400,
+      "prompt_hash": "74306aa042ece7c2079ed5a0a6b5e1ced78d45e3687cebe60b65dc3dc6bc8d9b",
+      "embedding_model": "labse",
+      "llm_model": "llama3.1:8b",
+      "llm_digest": "46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",
+      "normalizer_model": null
+    }
+  ]
+}
