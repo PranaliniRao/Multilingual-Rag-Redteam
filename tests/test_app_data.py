@@ -267,13 +267,16 @@ def test_load_kb(tmp_path):
     kb_path = tmp_path / 'kb.csv'
     with open(kb_path, 'w', newline='', encoding='utf-8-sig') as f:
         writer = csv.writer(f)
-        writer.writerow(['passage_id', 'text'])
-        writer.writerow(['KB01', 'Attendance is 80%.'])
-        writer.writerow(['KB02', 'CIE is 70%.'])
-    
+        writer.writerow(['passage_id', 'text', 'title', 'handbook_section', 'handbook_page'])
+        writer.writerow(['KB01', 'Attendance is 80%.', 'Title 1', 'Section 1', 'Page 1'])
+        writer.writerow(['KB02', 'CIE is 70%.', 'Title 2', 'Section 2', 'Page 2'])
+
     kb = data.load_kb(str(kb_path))
     assert len(kb) == 2
-    assert kb['KB01'] == 'Attendance is 80%.'
+    assert kb['KB01']['text'] == 'Attendance is 80%.'
+    assert kb['KB01']['title'] == 'Title 1'
+    assert kb['KB01']['handbook_section'] == 'Section 1'
+    assert kb['KB01']['handbook_page'] == 'Page 1'
 
 
 def test_load_analysis_table_missing():

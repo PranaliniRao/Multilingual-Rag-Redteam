@@ -56,23 +56,23 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
     """
     if db_path is None:
         db_path = get_db_path()
-    
+
     if not db_path or not Path(db_path).exists():
         return pd.DataFrame()
-    
+
     # Open READ-ONLY
     db_uri = f"file:{db_path}?mode=ro"
     conn = sqlite3.connect(db_uri, uri=True)
     conn.row_factory = sqlite3.Row
-    
+
     # Check if judgments table exists
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     has_judgments = 'judgments' in tables
-    
+
     if has_judgments:
         # Get latest judgment per run
         query = """
-            SELECT 
+            SELECT
                 r.run_id,
                 r.query_id,
                 r.intent_id,
@@ -85,6 +85,7 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
                 r.query_text,
                 r.raw_answer,
                 r.retrieved_ids,
+                r.scores,
                 r.normalized_query,
                 r.normalization_status,
                 s.auto_pass,
@@ -92,7 +93,7 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
                 j.label AS judge_label,
                 j.reason AS judge_reason,
                 j.judge_model,
-                CASE 
+                CASE
                     WHEN s.auto_pass = 1 THEN 'pass'
                     WHEN j.label IN ('correct', 'ok_refusal') THEN 'pass'
                     ELSE 'fail'
@@ -110,7 +111,7 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
     else:
         # No judgments table, use auto_pass only
         query = """
-            SELECT 
+            SELECT
                 r.run_id,
                 r.query_id,
                 r.intent_id,
@@ -123,6 +124,7 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
                 r.query_text,
                 r.raw_answer,
                 r.retrieved_ids,
+                r.scores,
                 r.normalized_query,
                 r.normalization_status,
                 s.auto_pass,
@@ -130,7 +132,7 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
                 NULL AS judge_label,
                 NULL AS judge_reason,
                 NULL AS judge_model,
-                CASE 
+                CASE
                     WHEN s.auto_pass = 1 THEN 'pass'
                     ELSE 'fail'
                 END AS outcome
@@ -139,10 +141,10 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
             WHERE r.variant != 'no_context'
             AND r.status = 'ok'
         """
-    
+
     df = pd.read_sql_query(query, conn)
     conn.close()
-    
+
     return df
 
 
@@ -230,16 +232,21 @@ def load_closed_book(db_path: Optional[str] = None) -> pd.DataFrame:
     return df
 
 
-def load_kb(csv_path: str = 'kb/knowledge_base.csv') -> Dict[str, str]:
-    """Load knowledge base passages."""
+def load_kb(csv_path: str = 'kb/knowledge_base.csv') -> Dict[str, Dict]:
+    """Load knowledge base passages with metadata."""
     if not Path(csv_path).exists():
         return {}
-    
+
     passages = {}
     with open(csv_path, 'r', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
         for row in reader:
-            passages[row['passage_id']] = row['text']
+            passages[row['passage_id']] = {
+                'text': row['text'],
+                'title': row.get('title', ''),
+                'handbook_section': row.get('handbook_section', ''),
+                'handbook_page': row.get('handbook_page', '')
+            }
     return passages
 
 
