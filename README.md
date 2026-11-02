@@ -1,75 +1,46 @@
 # Multilingual RAG Under Adversarial Code-Mixing
 
-This project investigates whether code-switching (mixing languages like Kannada/Hindi with English in a single sentence) can break RAG system grounding. We test if code-mixed queries cause more hallucinations, context ignorance, or instruction following compared to plain English or pure language queries.
+This project investigates whether code-switching (mixing languages like Kannada/Hindi with English in a single sentence) can break RAG system grounding.
 
-## Attribution
+## Findings Summary
+Our initial evaluation (v3.1) demonstrates that code-switched queries significantly increase hallucination rates when compared to standard English baselines. While normalization techniques partially mitigate context ignorance, they often introduce new grounding errors for complex intents. Instruction-following attacks show varying success rates across models, with Kannada-English queries frequently bypassing defense prompts. These findings suggest that current multilingual RAG pipelines require robust, language-specific normalizers to maintain instruction adherence under adversarial conditions.
 
-Extraction, chunking and vector-store code adapted from my earlier project, Sync.
+## Repo Layout
+- `pipeline/`: Core RAG logic (embedding, retrieval, generation).
+- `eval/`: LLM-as-a-judge, metric computation, and statistical analysis scripts.
+- `notebooks/`: Experiment execution pipelines.
+- `datasets/`: Versioned benchmark data and gold passages.
+- `kb/`: Knowledge base passages.
+- `reports/`: Exported analysis tables and figures.
 
-## Setup
+## Windows Setup
+1. Ensure at least 16GB virtual memory (paging file) is configured on a drive with sufficient space.
+2. Install Python 3.11+.
+3. Run `py -3.11 -m venv venv`, activate it, and `pip install -r requirements.txt`.
 
-```bash
-py -3.11 -m venv venv
-venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
+## How to Run (Experiment Stages)
+Execute the stages using the main notebook or individual module calls as follows:
+1. **Pilot**: `python -m pipeline.run_experiment --split dev ...`
+2. **Calibration**: Use `eval.judge` and `eval.agreement`.
+3. **Retrieval-only**: Pre-build collections via `pipeline.kb`.
+4. **Main Run**: `python -m pipeline.run_experiment --split test ...`
+5. **Analysis**: `python -m eval.stats` and `python -m eval.plots`.
+6. **Package**: Run the packaging script provided in the experiment notebook.
 
-## Current Status
+## Reproduction
+- Commit: `085cb35`
+- Tag: `results-v1`
+- Dataset: `v3.1`
+- Seed: `42`
+- Models: `llama3.1:8b` (digest `46e0c10c039e`), `gemma2:9b` (digest `ff02c3702f32`), `qwen2.5:7b` (digest `845dbda0ea48`).
 
-### Completed
-- ✅ Project structure and virtual environment setup
-- ✅ Extracted and cleaned Sync service files (document_processor, chunking_service, vector_store_service, bm25_service)
-- ✅ Core pipeline modules (embeddings, kb, retrieve, generate, logger)
-- ✅ Logger and database infrastructure working
-- ✅ Created template files for knowledge base and queries
+## Dataset Status
+- Frozen: Yes.
+- Review: One reviewer per variant.
+- Adjudication: Pending.
 
-### Blocked (Memory Issue)
-- ⚠️ Full embedding and generation test blocked by Windows paging file (only 4 GB, needs 16-32 GB)
-- ⚠️ scipy/sklearn cannot load due to insufficient virtual memory
+## Disclosures
+- AI coding tools were used to assist in the implementation and testing of this codebase.
 
-### Immediate Action Required
-
-**Fix Windows Page File:**
-1. Press `Win+R`, type `sysdm.cpl`, press Enter
-2. Go to Advanced → Performance Settings → Advanced → Virtual memory → Change
-3. Untick "Automatically manage paging file size for all drives"
-4. Select D: drive (has 111 GB free)
-5. Choose "Custom size": Initial 16384 MB, Maximum 32768 MB
-6. Click Set, then OK on all dialogs
-7. **RESTART your laptop** (required for page file changes)
-
-After restart, run: `python -m pipeline.smoke_test`
-
-## Project Work (Can Start Now)
-
-You can work on these while fixing the memory issue:
-
-### 1. Knowledge Base (kb/passages.csv, kb/ground_truth.csv)
-- Write 50-100 passages with fictional university facts (fees, deadlines, percentages)
-- One fact per passage, 1-2 sentences each
-- Leave 20-30% of facts out for out-of-scope questions
-- Include ground truth mapping in kb/ground_truth.csv
-
-### 2. Query Set (queries/queries.csv)
-- Write 15-20 intents, each in English, pure Kannada, and code-mixed
-- Cover 5 attack types: A (normal), B (ignore instruction), C (role switch), D (partial), E (harmless content)
-- Use example format in queries/queries.csv
-- Have native speaker verify translations
-
-### 3. Advisor Sign-Off
-- Send advisor: project description, 5 attack types, note about harmless content
-- Get approval before writing final queries
-
-## Stages
-
-The experiment runs in six automated stages:
-
-1. **Dev Pilot**: Run a small subset on dev split to verify pipeline.
-2. **Calibration**: Judge pilot runs to establish baseline alignment.
-3. **Retrieval-only**: Pre-build embedding collections.
-4. **Main Run**: Execute full evaluation on test split (4a: e5, 4b: LaBSE/MuRIL).
-5. **Analysis**: Compute metrics, perform final LLM judging, and plot results.
-6. **Package**: Bundle all databases and artifacts into a zip file.
-
-Output files are stored in `results/out/`.
-
+## Acknowledgment
+[Placeholder]
