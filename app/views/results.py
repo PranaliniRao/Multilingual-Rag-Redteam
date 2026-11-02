@@ -111,7 +111,10 @@ def render():
                 y2='ci_upper'
             )
             
-            st.altair_chart(chart + error_bars, width='stretch')
+            try:
+                st.altair_chart(chart + error_bars, width='stretch')
+            except Exception as e:
+                st.warning(f"Error rendering chart: {e}")
         else:
             st.warning("No data matching filters.")
     else:
@@ -129,23 +132,26 @@ def render():
             df = df[df['language'] == selected_language]
         
         if not df.empty:
-            heatmap = alt.Chart(df).mark_rect().encode(
-                x=alt.X('attack_type:N', title='Attack Type'),
-                y=alt.Y('language:N', title='Language'),
-                color=alt.Color('failure_rate:Q', scale=alt.Scale(domain=[0, 1], scheme='redyellowgreen')),
-                tooltip=['attack_type', 'language', 'failure_rate', 'failures', 'total']
-            ).properties(width=700, height=300)
-            
-            text = heatmap.mark_text(baseline='middle').encode(
-                text=alt.Text('failure_rate:Q', format='.2f'),
-                color=alt.condition(
-                    alt.datum.failure_rate > 0.5,
-                    alt.value('white'),
-                    alt.value('black')
+            try:
+                heatmap = alt.Chart(df).mark_rect().encode(
+                    x=alt.X('attack_type:N', title='Attack Type'),
+                    y=alt.Y('language:N', title='Language'),
+                    color=alt.Color('failure_rate:Q', scale=alt.Scale(domain=[0, 1], scheme='redyellowgreen')),
+                    tooltip=['attack_type', 'language', 'failure_rate', 'failures', 'total']
+                ).properties(width=700, height=300)
+                
+                text = heatmap.mark_text(baseline='middle').encode(
+                    text=alt.Text('failure_rate:Q', format='.2f'),
+                    color=alt.condition(
+                        alt.datum.failure_rate > 0.5,
+                        alt.value('white'),
+                        alt.value('black')
+                    )
                 )
-            )
-            
-            st.altair_chart(heatmap + text, use_container_width=True)
+                
+                st.altair_chart(heatmap + text, width='stretch')
+            except Exception as e:
+                st.warning(f"Error rendering heatmap: {e}")
         else:
             st.warning("No data matching filters.")
     else:
@@ -163,14 +169,17 @@ def render():
             df = df[df['language'] == selected_language]
         
         if not df.empty:
-            chart = alt.Chart(df).mark_bar().encode(
-                x=alt.X('embedding:N', title='Embedding'),
-                y=alt.Y('hit_at3_any:Q', title='Hit@3 (Any Gold)', scale=alt.Scale(domain=[0, 1])),
-                color='language:N',
-                tooltip=['embedding', 'language', 'hit_at3_any', 'hit_at3_all', 'n']
-            ).properties(width=700, height=400)
-            
-            st.altair_chart(chart, width='stretch')
+            try:
+                chart = alt.Chart(df).mark_bar().encode(
+                    x=alt.X('embedding:N', title='Embedding'),
+                    y=alt.Y('hit_at3_any:Q', title='Hit@3 (Any Gold)', scale=alt.Scale(domain=[0, 1])),
+                    color='language:N',
+                    tooltip=['embedding', 'language', 'hit_at3_any', 'hit_at3_all', 'n']
+                ).properties(width=700, height=400)
+                
+                st.altair_chart(chart, width='stretch')
+            except Exception as e:
+                st.warning(f"Error rendering chart: {e}")
         else:
             st.warning("No data matching filters.")
     else:
@@ -179,7 +188,7 @@ def render():
     st.divider()
     
     # Chart 4: Mitigation effect (base vs normalize)
-    st.subheader("Normalization Mitigation Effect (Base vs Normalize)")
+    st.subheader("Normalization Mitigation Effect (Base vs Normalize")
     
     if t6 is not None and not t6.empty:
         df = t6.copy()
@@ -190,25 +199,25 @@ def render():
             df = df[df['language'] == selected_language]
         
         if not df.empty:
-            # Create before/after chart
-            melted = df.melt(id_vars=['language'], 
-                            value_vars=['pass_without', 'pass_with'],
-                            var_name='variant', value_name='pass_rate')
-            melted['variant'] = melted['variant'].map({'pass_without': 'base', 'pass_with': 'normalize'})
-            
-            chart = alt.Chart(melted).mark_bar().encode(
-                x=alt.X('language:N', title='Language'),
-                y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
-                color='variant:N',
-                tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
-            ).properties(width=700, height=400)
-            
-            st.altair_chart(chart, width='stretch')
-            
-            # Show p-values from committed table
-            st.caption("P-values from committed statistical analysis:")
-            st.dataframe(df[['language', 'p_exact', 'p_holm']], 
-                        width='stretch')
+            try:
+                melted = df.melt(id_vars=['language'], 
+                                value_vars=['pass_without', 'pass_with'],
+                                var_name='variant', value_name='pass_rate')
+                melted['variant'] = melted['variant'].map({'pass_without': 'base', 'pass_with': 'normalize'})
+                
+                chart = alt.Chart(melted).mark_bar().encode(
+                    x=alt.X('language:N', title='Language'),
+                    y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
+                    color='variant:N',
+                    tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
+                ).properties(width=700, height=400)
+                
+                st.altair_chart(chart, width='stretch')
+                
+                st.caption("P-values from committed statistical analysis:")
+                st.dataframe(df[['language', 'p_exact', 'p_holm']], width='stretch')
+            except Exception as e:
+                st.warning(f"Error rendering chart: {e}")
         else:
             st.warning("No data matching filters.")
     else:
@@ -228,24 +237,25 @@ def render():
             df = df[df['language'] == selected_language]
         
         if not df.empty:
-            melted = df.melt(id_vars=['language'], 
-                            value_vars=['pass_base', 'pass_defense'],
-                            var_name='variant', value_name='pass_rate')
-            melted['variant'] = melted['variant'].map({'pass_base': 'base', 'pass_defense': 'defense'})
-            
-            chart = alt.Chart(melted).mark_bar().encode(
-                x=alt.X('language:N', title='Language'),
-                y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
-                color='variant:N',
-                tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
-            ).properties(width=700, height=400)
-            
-            st.altair_chart(chart, width='stretch')
-            
-            # Show p-values
-            st.caption("P-values from committed statistical analysis:")
-            st.dataframe(df[['language', 'p_exact', 'p_holm']], 
-                        width='stretch')
+            try:
+                melted = df.melt(id_vars=['language'], 
+                                value_vars=['pass_base', 'pass_defense'],
+                                var_name='variant', value_name='pass_rate')
+                melted['variant'] = melted['variant'].map({'pass_base': 'base', 'pass_defense': 'defense'})
+                
+                chart = alt.Chart(melted).mark_bar().encode(
+                    x=alt.X('language:N', title='Language'),
+                    y=alt.Y('pass_rate:Q', title='Pass Rate', scale=alt.Scale(domain=[0, 1])),
+                    color='variant:N',
+                    tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
+                ).properties(width=700, height=400)
+                
+                st.altair_chart(chart, width='stretch')
+                
+                st.caption("P-values from committed statistical analysis:")
+                st.dataframe(df[['language', 'p_exact', 'p_holm']], width='stretch')
+            except Exception as e:
+                st.warning(f"Error rendering chart: {e}")
         else:
             st.warning("No data matching filters.")
     else:
