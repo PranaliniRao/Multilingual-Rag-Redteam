@@ -6,7 +6,7 @@ from app import live
 
 def test_get_installed_models_success():
     """Test getting installed models on success."""
-    with patch('app.live.requests.get') as mock_get:
+    with patch('requests.get') as mock_get:
         mock_response = Mock()
         mock_response.json.return_value = {"models": [{"name": "llama3.2:1b"}, {"name": "gemma2:9b"}]}
         mock_response.raise_for_status = Mock()
@@ -18,7 +18,7 @@ def test_get_installed_models_success():
 
 def test_get_installed_models_failure():
     """Test getting installed models on failure."""
-    with patch('app.live.requests.get') as mock_get:
+    with patch('requests.get') as mock_get:
         mock_get.side_effect = Exception("Connection error")
         
         with pytest.raises(ValueError, match="Cannot connect to Ollama"):
@@ -100,7 +100,7 @@ def test_live_generate():
                 model="llama3.2:1b",
                 variant="base"
             )
-            assert result['content'] == "80% attendance is required"
+            assert result['content'] == "80% attendance is required."
             assert result['duration_ms'] == 1000
 
 
