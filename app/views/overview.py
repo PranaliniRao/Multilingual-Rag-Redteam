@@ -88,7 +88,7 @@ def render():
                     y2='ci_upper'
                 )
                 
-                st.altair_chart(chart + error_bars, use_container_width=True)
+                st.altair_chart(chart + error_bars, width='stretch')
             else:
                 st.warning("No base+e5 data in committed table.")
         else:
@@ -124,7 +124,7 @@ def render():
                 y2='ci_upper'
             )
             
-            st.altair_chart(chart + error_bars, use_container_width=True)
+            st.altair_chart(chart + error_bars, width='stretch')
         else:
             st.warning("No base+e5 data in database.")
     

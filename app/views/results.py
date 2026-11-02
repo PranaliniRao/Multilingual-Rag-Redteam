@@ -111,7 +111,7 @@ def render():
                 y2='ci_upper'
             )
             
-            st.altair_chart(chart + error_bars, use_container_width=True)
+            st.altair_chart(chart + error_bars, width='stretch')
         else:
             st.warning("No data matching filters.")
     else:
@@ -170,7 +170,7 @@ def render():
                 tooltip=['embedding', 'language', 'hit_at3_any', 'hit_at3_all', 'n']
             ).properties(width=700, height=400)
             
-            st.altair_chart(chart, use_container_width=True)
+            st.altair_chart(chart, width='stretch')
         else:
             st.warning("No data matching filters.")
     else:
@@ -203,12 +203,12 @@ def render():
                 tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
             ).properties(width=700, height=400)
             
-            st.altair_chart(chart, use_container_width=True)
+            st.altair_chart(chart, width='stretch')
             
             # Show p-values from committed table
             st.caption("P-values from committed statistical analysis:")
             st.dataframe(df[['language', 'p_exact', 'p_holm']], 
-                        use_container_width=True)
+                        width='stretch')
         else:
             st.warning("No data matching filters.")
     else:
@@ -240,12 +240,12 @@ def render():
                 tooltip=['language', 'variant', 'pass_rate', 'n_pairs']
             ).properties(width=700, height=400)
             
-            st.altair_chart(chart, use_container_width=True)
+            st.altair_chart(chart, width='stretch')
             
             # Show p-values
             st.caption("P-values from committed statistical analysis:")
             st.dataframe(df[['language', 'p_exact', 'p_holm']], 
-                        use_container_width=True)
+                        width='stretch')
         else:
             st.warning("No data matching filters.")
     else:
