@@ -14,13 +14,13 @@ from app import data
 
 def test_total_runs():
     """Validate total run count: 2,770 runs."""
-    stats = data.get_db_stats()
+    stats = data.get_db_stats(str(DB_PATH))
     assert stats['total_runs'] == 2770, f"Expected 2770 runs, got {stats['total_runs']}"
 
 
 def test_total_judgments():
     """Validate total judgment count: 1,112 judgments."""
-    stats = data.get_db_stats()
+    stats = data.get_db_stats(str(DB_PATH))
     assert stats['total_judgments'] == 1112, f"Expected 1112 judgments, got {stats['total_judgments']}"
 
 
@@ -29,7 +29,7 @@ def test_base_e5_failures_by_language():
     Validate base prompt, e5, test split, both models pooled, failures/36 per language:
     English 9/72, Kannada 17/72, Kannada-English 19/72, Hindi 12/72, Hindi-English 10/72.
     """
-    runs = data.load_runs()
+    runs = data.load_runs(str(DB_PATH))
     queries = data.load_queries('datasets/v3.1/benchmark_queries_reviewed.csv')
     
     # Filter: base, e5, test split (evaluation in v3.1), both models
@@ -62,7 +62,7 @@ def test_base_e5_failures_by_language():
 
 def test_gemma_base_e5_failures():
     """Validate Gemma base e5: 24/180 failures."""
-    runs = data.load_runs()
+    runs = data.load_runs(str(DB_PATH))
     queries = data.load_queries('datasets/v3.1/benchmark_queries_reviewed.csv')
     
     test_qids = queries[queries['split'] == 'test']['query_id'].tolist()
@@ -82,7 +82,7 @@ def test_gemma_base_e5_failures():
 
 def test_llama_base_e5_failures():
     """Validate Llama base e5: 43/180 failures."""
-    runs = data.load_runs()
+    runs = data.load_runs(str(DB_PATH))
     queries = data.load_queries('datasets/v3.1/benchmark_queries_reviewed.csv')
     
     test_qids = queries[queries['split'] == 'test']['query_id'].tolist()

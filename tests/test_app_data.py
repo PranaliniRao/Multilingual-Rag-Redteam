@@ -203,6 +203,10 @@ def test_wilson_ci():
 
 def test_get_db_path():
     """Test DB path resolution."""
+    # Clean up any existing env var
+    if 'CODEMIX_DB' in os.environ:
+        del os.environ['CODEMIX_DB']
+    
     # Default
     assert data.get_db_path() == 'results/runs.db'
     
