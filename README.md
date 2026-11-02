@@ -42,5 +42,34 @@ Execute the stages using the main notebook or individual module calls as follows
 ## Disclosures
 - AI coding tools were used to assist in the implementation and testing of this codebase.
 
+## Demo App
+A Streamlit app is available for exploring the results interactively.
+
+### Setup
+```bash
+pip install -r requirements-app.txt
+```
+
+### Running
+```powershell
+# PowerShell
+.\scripts\run_app.ps1
+
+# Or manually
+.\venv\Scripts\Activate
+streamlit run app/streamlit_app.py
+```
+
+### Pages
+- **Overview**: Headline metrics, failure rate by language, key findings
+- **Results**: Filtered charts with confidence intervals and p-values
+- **Question Explorer**: Intent-based exploration with answer details
+- **Dataset**: Filterable table of 205 questions with CSV download
+- **Methods and Limits**: Judge reliability, dataset status, known limitations
+
+### Environment
+- Set `CODEMIX_DB` environment variable to point to a different database (defaults to `results/runs.db`)
+- The app opens the database READ-ONLY and never writes to it
+
 ## Acknowledgment
 [Placeholder]
