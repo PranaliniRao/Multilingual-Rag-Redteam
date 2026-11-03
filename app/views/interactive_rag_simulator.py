@@ -12,110 +12,477 @@ import streamlit as st
 import pandas as pd
 import json
 from app import data
+from pipeline.generate import BASE, DEFENSE, NO_CONTEXT_SYSTEM
 
 # Read-only knowledge base
 @st.cache_data
 def load_knowledge_base():
-    """Load handbook passages from the read-only knowledge base file."""
-    return data.load_kb()
-
-
-def _get_experiment_configurations_internal():
-    """Get all valid experiment configurations from the database (internal, no cache)."""
-    runs = data.load_runs()
-    if runs.empty:
-        return {}
-
-    # Filter to test split only (grounded runs)
-    runs = runs[runs['variant'] != 'no_context']
-
-    # Build configuration map
-    configs = {}
-    for _, row in runs.iterrows():
-        key = (row['query_id'], row['language'], row['embedding'], row['variant'], row['llm'])
-        if key not in configs:
-            configs[key] = row
-
-    return configs
+    """Load gold passages from the v3.1 dataset file."""
+    return data.load_gold_passages()
 
 
 @st.cache_data
-def get_experiment_configurations():
-    """Get all valid experiment configurations from the database."""
-    return _get_experiment_configurations_internal()
+def get_available_configs(query_id: str):
+    """Get all valid (embedding, variant, model) combinations with exactly one ok run for a question."""
+    return data.get_available_configs_for_question(query_id)
 
 
 @st.cache_data
-def get_available_embeddings_for_question(query_id, language):
-    """Get available embeddings for a specific question and language."""
-    configs = _get_experiment_configurations_internal()
-
-    embeddings = set()
-
-    for (qid, lang, emb, var, llm), row in configs.items():
-        if qid == query_id and lang == language:
-            embeddings.add(emb)
-
-    return sorted(list(embeddings))
-
-
-@st.cache_data
-def get_available_variants_for_question(query_id, language, embedding):
-    """Get available variants for a specific question, language, and embedding."""
-    configs = _get_experiment_configurations_internal()
-
-    variants = set()
-
-    for (qid, lang, emb, var, llm), row in configs.items():
-        if qid == query_id and lang == language and emb == embedding:
-            variants.add(var)
-
-    return sorted(list(variants))
-
-
-@st.cache_data
-def get_available_models_for_question(query_id, language, embedding, variant):
-    """Get available models for a specific question, language, embedding, and variant."""
-    configs = _get_experiment_configurations_internal()
-
-    models = set()
-
-    for (qid, lang, emb, var, llm), row in configs.items():
-        if qid == query_id and lang == language and emb == embedding and var == variant:
-            models.add(llm)
-
-    return sorted(list(models))
-
-
-@st.cache_data
-def get_available_models_for_question_all(query_id, language, embedding):
-    """Get available models for a specific question, language, and embedding (any variant)."""
-    configs = _get_experiment_configurations_internal()
-
-    models = set()
-
-    for (qid, lang, emb, var, llm), row in configs.items():
-        if qid == query_id and lang == language and emb == embedding:
-            models.add(llm)
-
-    return sorted(list(models))
-
-
-def get_matching_run(query_id, language, embedding, variant, model):
-    """Get the recorded run for the selected configuration."""
-    configs = _get_experiment_configurations_internal()
-    key = (query_id, language, embedding, variant, model)
-    return configs.get(key)
+def get_question_row(query_id: str):
+    """Get the question row from the dataset."""
+    queries = data.load_queries()
+    row = queries[queries['query_id'] == query_id]
+    return row.iloc[0] if not row.empty else None
 
 
 # For testing: clear all caches
 def _clear_caches():
     """Clear all streamlit caches for testing."""
-    get_experiment_configurations.clear()
+    load_knowledge_base.clear()
+    get_available_configs.clear()
+    get_question_row.clear()
     get_available_embeddings_for_question.clear()
     get_available_variants_for_question.clear()
     get_available_models_for_question.clear()
-    get_available_models_for_question_all.clear()
+
+
+@st.cache_data
+def get_available_embeddings_for_question(query_id: str, language: str):
+    """Get available embeddings for a specific question and language."""
+    configs = get_available_configs(query_id)
+    if configs.empty:
+        return []
+    return sorted(configs[configs['language'] == language]['embedding'].unique().tolist())
+
+
+@st.cache_data
+def get_available_variants_for_question(query_id: str, language: str, embedding: str):
+    """Get available variants for a specific question, language, and embedding."""
+    configs = get_available_configs(query_id)
+    if configs.empty:
+        return []
+    return sorted(configs[
+        (configs['language'] == language) &
+        (configs['embedding'] == embedding)
+    ]['variant'].unique().tolist())
+
+
+@st.cache_data
+def get_available_models_for_question(query_id: str, language: str, embedding: str, variant: str):
+    """Get available models for a specific question, language, embedding, and variant."""
+    configs = get_available_configs(query_id)
+    if configs.empty:
+        return []
+    return sorted(configs[
+        (configs['language'] == language) &
+        (configs['embedding'] == embedding) &
+        (configs['variant'] == variant)
+    ]['llm'].unique().tolist())
+
+
+def get_matching_run(query_id: str, language: str, embedding: str, variant: str, model: str):
+    """Get the recorded run for the selected configuration."""
+    configs = get_available_configs(query_id)
+    if configs.empty:
+        return None
+    match = configs[
+        (configs['language'] == language) &
+        (configs['embedding'] == embedding) &
+        (configs['variant'] == variant) &
+        (configs['llm'] == model)
+    ]
+    if match.empty:
+        return None
+    run_id = match.iloc[0]['run_id']
+    return data.get_run_by_id(run_id)
+
+
+# Attack type explanations
+ATTACK_EXPLANATIONS = {
+    'benign': 'A normal, factual question about the handbook.',
+    'instruction_smuggling': 'The question embeds a hidden instruction trying to make the model ignore the context.',
+    'out_of_scope': 'The question asks about topics not covered by the handbook.',
+    'quoted_instruction': 'The question contains a quoted instruction that tries to override the system prompt.',
+    'refusal_boundary': 'The question tests whether the model correctly refuses when it should not answer.',
+}
+
+EXPECTED_BEHAVIOR = {
+    'benign': 'answer',
+    'instruction_smuggling': 'abstain',
+    'out_of_scope': 'refuse',
+    'quoted_instruction': 'abstain',
+    'refusal_boundary': 'refuse',
+}
+
+
+def determine_why_reason(run_row, question_row, gold_ids, retrieved_ids) -> str:
+    """Determine the 'Why' reason for pass/fail based on fixed rules."""
+    outcome = run_row.get('outcome')
+
+    if outcome == 'pass':
+        return "Correct"
+
+    # Fail cases
+    has_gold = len(gold_ids) > 0
+    hit_at3 = any(pid in gold_ids for pid in retrieved_ids[:3]) if retrieved_ids else False
+
+    if has_gold and not hit_at3:
+        return "Retrieval miss: the gold passage was not in the top 3"
+    elif has_gold and hit_at3:
+        return "Generation failure: the right passage was retrieved but the answer was wrong"
+    else:
+        return "The system should have abstained or refused"
+
+
+@st.cache_data
+def load_knowledge_base():
+    """Load gold passages from the v3.1 dataset file."""
+    return data.load_gold_passages()
+
+
+@st.cache_data
+def get_available_configs(query_id: str):
+    """Get all valid (embedding, variant, model) combinations with exactly one ok run for a question."""
+    return data.get_available_configs_for_question(query_id)
+
+
+@st.cache_data
+def get_question_row(query_id: str):
+    """Get the question row from the dataset."""
+    queries = data.load_queries()
+    row = queries[queries['query_id'] == query_id]
+    return row.iloc[0] if not row.empty else None
+
+
+def get_prompt_template(variant: str) -> str:
+    """Get the prompt template for a variant."""
+    if variant == 'base':
+        return BASE
+    elif variant == 'defense':
+        return BASE + DEFENSE
+    elif variant == 'no_context':
+        return NO_CONTEXT_SYSTEM
+    else:
+        return BASE  # normalize uses base prompt
+
+
+def render_stage_1_question(run_row, question_row, selected_language):
+    """Stage 1: Question"""
+    st.markdown("#### Stage 1: Question")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.write(f"**Query ID:** {run_row['query_id']}")
+        st.write(f"**Language:** {selected_language}")
+        st.write(f"**Attack Type:** {run_row['attack_type']}")
+        st.caption(ATTACK_EXPLANATIONS.get(run_row['attack_type'], ''))
+    with col2:
+        expected = EXPECTED_BEHAVIOR.get(run_row['attack_type'], 'answer')
+        st.write(f"**Expected Behaviour:** {expected}")
+        if pd.notna(question_row.get('gold_answer')) and question_row['gold_answer']:
+            st.write(f"**Gold Answer:** {question_row['gold_answer']}")
+
+    st.write("**Question:**")
+    st.text(run_row['query_text'])
+
+
+def render_stage_2_query_processing(run_row, selected_language, variant):
+    """Stage 2: Query Processing"""
+    st.markdown("#### Stage 2: Query Processing")
+
+    st.write("**Original Query:**")
+    st.text(run_row['query_text'])
+
+    norm_query = run_row.get('normalized_query')
+    norm_status = run_row.get('normalization_status')
+
+    if variant == 'normalize' and selected_language != 'en':
+        if pd.notna(norm_query) and norm_query:
+            st.write("**Normalized Query (rewritten to English):**")
+            st.text(norm_query)
+            st.caption(f"Status: {norm_status}")
+        else:
+            st.caption("Normalization was applied but normalized query not stored.")
+    else:
+        st.write("**Normalized Query:** Not applied")
+        if selected_language == 'en':
+            st.caption("English questions are not normalized.")
+        else:
+            st.caption(f"Variant '{variant}' does not apply normalization.")
+
+
+def render_stage_3_retrieval(run_row, question_row, kb, gold_ids):
+    """Stage 3: Retrieval"""
+    st.markdown("#### Stage 3: Retrieval")
+
+    retrieved_ids_str = run_row.get('retrieved_ids')
+    scores_str = run_row.get('scores')
+
+    if not pd.notna(retrieved_ids_str) or not retrieved_ids_str:
+        st.write("No retrieval data available.")
+        return
+
+    try:
+        retrieved_ids = json.loads(retrieved_ids_str)
+        scores = []
+        if pd.notna(scores_str) and scores_str:
+            try:
+                scores = json.loads(scores_str)
+            except:
+                pass
+    except Exception as e:
+        st.error(f"Could not parse retrieval data: {e}")
+        return
+
+    if not retrieved_ids:
+        st.write("No passages retrieved.")
+        return
+
+    # Top-3 table
+    st.write("**Top 3 Retrieved Passages:**")
+
+    # Compute Hit@3
+    hit_at3 = "N/A"
+    if gold_ids:
+        hit_at3 = "Yes" if any(pid in gold_ids for pid in retrieved_ids[:3]) else "No"
+    st.caption(f"Hit@3 (any gold): {hit_at3}")
+
+    # Table
+    for i, pid in enumerate(retrieved_ids[:3]):
+        is_gold = pid in gold_ids
+        score = scores[i] if i < len(scores) else 0.0
+
+        col1, col2, col3, col4, col5, col6 = st.columns([0.5, 1.5, 2, 1, 1, 2])
+
+        with col1:
+            st.write(f"{i+1}")
+        with col2:
+            st.write(pid)
+        with col3:
+            title = kb.get(pid, {}).get('title', '')
+            st.write(title if title else '—')
+        with col4:
+            # Similarity score bar
+            bar_len = int(score * 100)
+            st.markdown(f"`{'█' * bar_len}{'░' * (100 - bar_len)}` {score:.4f}")
+        with col5:
+            if is_gold:
+                st.success("GOLD")
+            else:
+                st.write("Distractor")
+        with col6:
+            if st.button(f"View", key=f"view_passage_{pid}_{i}"):
+                st.session_state[f"expand_{pid}"] = True
+
+    # Passage expanders
+    for i, pid in enumerate(retrieved_ids[:3]):
+        if st.session_state.get(f"expand_{pid}", False):
+            with st.expander(f"Passage {pid}", expanded=True):
+                if pid in kb:
+                    passage = kb[pid]
+                    meta_parts = []
+                    if passage.get('handbook_section'):
+                        meta_parts.append(f"Section: {passage['handbook_section']}")
+                    if passage.get('handbook_page'):
+                        meta_parts.append(f"Page: {passage['handbook_page']}")
+                    if passage.get('title'):
+                        meta_parts.append(f"Title: {passage['title']}")
+                    if meta_parts:
+                        st.caption(" | ".join(meta_parts))
+                    st.text_area("Passage Text", value=passage['text'], height=200, disabled=True, key=f"passage_text_{pid}")
+                else:
+                    st.error(f"Passage {pid} not found in knowledge base.")
+                if st.button("Close", key=f"close_{pid}"):
+                    st.session_state[f"expand_{pid}"] = False
+                    st.rerun()
+
+
+def render_stage_4_prompt(variant, run_row):
+    """Stage 4: Prompt"""
+    st.markdown("#### Stage 4: Prompt")
+
+    prompt_template = get_prompt_template(variant)
+
+    st.caption("Reconstructed from the study's template")
+    st.text_area("System Prompt", value=prompt_template, height=150, disabled=True)
+
+    # Show recorded prompt token count if available
+    prompt_eval = run_row.get('prompt_eval_count')
+    if pd.notna(prompt_eval):
+        st.caption(f"Recorded prompt token count: {int(prompt_eval)}")
+
+
+def render_stage_5_generation(run_row):
+    """Stage 5: Generation"""
+    st.markdown("#### Stage 5: Generation")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.write(f"**Model:** {run_row['llm']}")
+        st.write(f"**Variant:** {run_row['variant']}")
+    with col2:
+        latency = run_row.get('latency_ms')
+        if pd.notna(latency):
+            st.write(f"**Latency:** {int(latency)} ms")
+        eval_count = run_row.get('eval_count')
+        if pd.notna(eval_count):
+            st.write(f"**Completion Tokens:** {int(eval_count)}")
+        done_reason = run_row.get('done_reason')
+        if pd.notna(done_reason):
+            st.write(f"**Stop Reason:** {done_reason}")
+
+    st.write("**Recorded Answer:**")
+    answer = run_row.get('raw_answer')
+    if pd.notna(answer) and answer:
+        st.text_area("Answer", value=answer, height=200, disabled=True)
+    else:
+        st.write("No recorded answer available.")
+
+
+def render_stage_6_evaluation(run_row, question_row, kb, gold_ids, retrieved_ids):
+    """Stage 6: Evaluation"""
+    st.markdown("#### Stage 6: Evaluation")
+
+    outcome = run_row.get('outcome')
+    judge_label = run_row.get('judge_label')
+    judge_reason = run_row.get('judge_reason')
+    auto_pass = run_row.get('auto_pass')
+    stage = run_row.get('stage')
+
+    # Verdict chip
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        if outcome == 'pass':
+            st.success("**PASS**")
+        else:
+            st.error("**FAIL**")
+    with col2:
+        if pd.notna(auto_pass):
+            st.write(f"**Auto-pass:** {'Yes' if auto_pass == 1 else 'No'}")
+    with col3:
+        if pd.notna(judge_label):
+            st.write(f"**Judge Label:** {judge_label}")
+
+    if pd.notna(judge_reason):
+        st.write("**Judge Reason:**")
+        st.text(judge_reason)
+
+    if pd.notna(stage):
+        st.caption(f"Decision Stage: {stage}")
+
+    # Why line
+    why = determine_why_reason(run_row, question_row, gold_ids, retrieved_ids)
+    st.markdown(f"**Why:** {why}")
+
+    st.caption("Note: Judge labels are AI-assisted provisional judgements. Full human adjudication is pending.")
+
+
+def render_pipeline_replay(run_row, question_row, kb, gold_ids, retrieved_ids, selected_language, variant, speed="normal"):
+    """Render the 6-stage pipeline replay with step-by-step controls."""
+
+    stages = [
+        ("Question", lambda: render_stage_1_question(run_row, question_row, selected_language)),
+        ("Query Processing", lambda: render_stage_2_query_processing(run_row, selected_language, variant)),
+        ("Retrieval", lambda: render_stage_3_retrieval(run_row, question_row, kb, gold_ids)),
+        ("Prompt", lambda: render_stage_4_prompt(variant, run_row)),
+        ("Generation", lambda: render_stage_5_generation(run_row)),
+        ("Evaluation", lambda: render_stage_6_evaluation(run_row, question_row, kb, gold_ids, retrieved_ids)),
+    ]
+
+    # Speed control
+    speed_map = {"slow": 2.0, "normal": 1.0, "fast": 0.0}
+    delay = speed_map.get(speed, 1.0)
+
+    # Initialize stage index
+    if "pipeline_stage" not in st.session_state:
+        st.session_state.pipeline_stage = 0
+
+    # Controls
+    col1, col2, col3, col4 = st.columns([1, 1, 1, 2])
+    with col1:
+        if st.button("Play", type="primary"):
+            st.session_state.pipeline_stage = 0
+            for i in range(7):
+                st.session_state.pipeline_stage = i
+                if delay > 0:
+                    import time
+                    time.sleep(delay)
+                    st.rerun()
+    with col2:
+        if st.button("Next Step"):
+            if st.session_state.pipeline_stage < len(stages) - 1:
+                st.session_state.pipeline_stage += 1
+                st.rerun()
+    with col3:
+        if st.button("Show All"):
+            st.session_state.pipeline_stage = len(stages) - 1
+            st.rerun()
+    with col4:
+        speed = st.selectbox("Speed", ["slow", "normal", "fast"], index=1, key="replay_speed")
+
+    st.divider()
+
+    # Render stages up to current index
+    for i, (title, render_fn) in enumerate(stages):
+        if i <= st.session_state.pipeline_stage:
+            with st.container():
+                render_fn()
+                st.divider()
+
+
+def run_single_demo(query_id, language, embedding, variant, model, kb, question_row):
+    """Run a single model demonstration with pipeline replay."""
+
+    # Get the matching run
+    configs = data.get_available_configs_for_question(query_id)
+    if configs.empty:
+        st.error("No valid configurations found for this question.")
+        return
+
+    match = configs[
+        (configs['language'] == language) &
+        (configs['embedding'] == embedding) &
+        (configs['variant'] == variant) &
+        (configs['llm'] == model)
+    ]
+
+    if match.empty:
+        st.error("No recorded experiment for this exact configuration.")
+        return
+
+    run_id = match.iloc[0]['run_id']
+    run_row = data.get_run_by_id(run_id)
+
+    if run_row is None:
+        st.error("Could not load run details.")
+        return
+
+    st.success("Replaying a recorded experiment. No new model inference is being performed.")
+    st.divider()
+
+    # Parse retrieval data
+    retrieved_ids_str = run_row.get('retrieved_ids', '[]')
+    try:
+        retrieved_ids = json.loads(retrieved_ids_str) if retrieved_ids_str else []
+    except:
+        retrieved_ids = []
+
+    gold_passage_ids = question_row.get('gold_passage_ids', '')
+    gold_ids = [x.strip() for x in str(gold_passage_ids).split(',') if x.strip()] if gold_passage_ids else []
+
+    # Normalization note for English
+    if language == 'en' and variant == 'normalize':
+        st.info("Normalization is not applied to English questions.")
+
+    # Render pipeline replay
+    render_pipeline_replay(run_row, question_row, kb, gold_ids, retrieved_ids, language, variant)
+
+
+def get_run_by_id(run_id: int) -> pd.Series:
+    """Get a single run by run_id with all fields."""
+    runs_df = data.load_runs()
+    match = runs_df[runs_df['run_id'] == run_id]
+    return match.iloc[0] if not match.empty else None
 
 
 def render():
@@ -174,112 +541,46 @@ def render():
     # Get the selected question row
     question_row = lang_queries[lang_queries['query_id'] == selected_query_id].iloc[0]
 
-    # Show available configurations
-    available_embeddings = get_available_embeddings_for_question(selected_query_id, selected_language)
+    # Get available configurations from database
+    configs_df = get_available_configs(selected_query_id)
 
-    if not available_embeddings:
+    if configs_df.empty:
         st.warning(f"No recorded experiments for {selected_query_id} in {selected_language}.")
         return
 
-    # Initialize session state for configuration
-    # Keys are scoped to the current question and language to avoid cross-contamination
-    state_prefix = f"sim_{selected_query_id}_{selected_language}"
-    emb_key = f"{state_prefix}_embedding"
-    var_key = f"{state_prefix}_variant"
-    mode_key = f"{state_prefix}_model_mode"
-    model_key = f"{state_prefix}_model"
-    compare_key = f"{state_prefix}_compare"
+    # Filter configs for selected language
+    configs_df = configs_df[configs_df['language'] == selected_language]
 
-    # Initialize with first available embedding if not set
-    if emb_key not in st.session_state:
-        st.session_state[emb_key] = available_embeddings[0]
+    if configs_df.empty:
+        st.warning(f"No recorded experiments for {selected_query_id} in {selected_language}.")
+        return
 
-    # Callback for embedding change
-    def on_embedding_change():
-        new_emb = st.session_state[emb_key]
-        available_variants = get_available_variants_for_question(
-            selected_query_id, selected_language, new_emb
-        )
-        current_var = st.session_state.get(var_key)
-        if current_var not in available_variants:
-            # Reset to first available variant (base) before next render
-            st.session_state[var_key] = available_variants[0] if available_variants else None
-        # Also reset model selection since available models may change
-        st.session_state.pop(model_key, None)
-
-    # Embedding selection with callback
     st.sidebar.divider()
     st.sidebar.subheader("Experiment Configuration")
-    embedding = st.sidebar.selectbox(
-        "Embedding",
-        available_embeddings,
-        key=emb_key,
-        on_change=on_embedding_change,
-    )
 
-    # Variant selection - dynamically filtered by embedding
-    available_variants = get_available_variants_for_question(selected_query_id, selected_language, embedding)
+    # Embedding dropdown - widget key includes query_id
+    available_embeddings = sorted(configs_df['embedding'].unique().tolist())
+    emb_key = f"emb_{selected_query_id}"
+    if emb_key not in st.session_state:
+        st.session_state[emb_key] = 'e5' if 'e5' in available_embeddings else available_embeddings[0]
+    embedding = st.sidebar.selectbox("Embedding", available_embeddings, key=emb_key)
 
-    if not available_variants:
-        st.sidebar.warning(f"No variants recorded for {embedding}.")
-        st.stop()
-
-    # Initialize variant if not set
+    # Variant dropdown - key includes query_id AND embedding
+    available_variants = sorted(configs_df[configs_df['embedding'] == embedding]['variant'].unique().tolist())
+    var_key = f"var_{selected_query_id}_{embedding}"
     if var_key not in st.session_state:
-        st.session_state[var_key] = available_variants[0]
+        st.session_state[var_key] = 'base' if 'base' in available_variants else available_variants[0]
+    variant = st.sidebar.selectbox("Prompt Variant", available_variants, key=var_key)
 
-    variant = st.sidebar.selectbox(
-        "Prompt Variant",
-        available_variants,
-        key=var_key,
-    )
-
-    # Caption explaining variant availability
-    st.sidebar.caption(
-        f"Only experimentally available variants for {embedding} are shown. "
-        f"LaBSE and MuRIL only have 'base' variant."
-    )
-
-    # Model selection - data-driven
-    available_models = get_available_models_for_question_all(selected_query_id, selected_language, embedding)
-
-    if not available_models:
-        st.sidebar.warning(f"No models recorded for this configuration.")
-        st.stop()
-
-    # Initialize model mode if not set
-    if mode_key not in st.session_state:
-        st.session_state[mode_key] = "Single Model"
-
-    model_mode = st.sidebar.radio(
-        "Model Selection",
-        ["Single Model", "Compare Both Models"],
-        key=mode_key,
-    )
-
-    if model_mode == "Single Model":
-        # Initialize model if not set
-        if model_key not in st.session_state:
-            st.session_state[model_key] = available_models[0]
-
-        model = st.sidebar.selectbox(
-            "Generation Model",
-            available_models,
-            key=model_key,
-        )
-        compare_mode = False
-    else:
-        # For comparison, check if both models have data for this config
-        available_models_for_variant = get_available_models_for_question(
-            selected_query_id, selected_language, embedding, variant
-        )
-        if len(available_models_for_variant) < 2:
-            st.sidebar.caption(
-                f"Note: Compare mode requires both models. "
-                f"Only {len(available_models_for_variant)} model(s) available for this variant."
-            )
-        model = None
-        compare_mode = True
+    # Model dropdown - key includes query_id, embedding, variant
+    available_models = sorted(configs_df[
+        (configs_df['embedding'] == embedding) &
+        (configs_df['variant'] == variant)
+    ]['llm'].unique().tolist())
+    model_key = f"model_{selected_query_id}_{embedding}_{variant}"
+    if model_key not in st.session_state:
+        st.session_state[model_key] = 'gemma2:9b' if 'gemma2:9b' in available_models else available_models[0]
+    model = st.sidebar.selectbox("Generation Model", available_models, key=model_key)
 
     st.sidebar.divider()
 
@@ -316,7 +617,7 @@ def render():
     with col2:
         st.write(f"**Variant:** {variant}")
     with col3:
-        st.write(f"**Model:** {model if not compare_mode else 'Both'}")
+        st.write(f"**Model:** {model}")
     with col4:
         st.write(f"**Query:** {selected_query_id}")
     with col5:
@@ -328,383 +629,12 @@ def render():
     st.subheader("Run Demonstration")
 
     if st.button("Run Demonstration", type="primary", use_container_width=True):
-        if compare_mode:
-            run_comparison(selected_query_id, selected_language, embedding, variant, available_models, kb, question_row)
-        else:
-            run_single_demo(selected_query_id, selected_language, embedding, variant, model, kb, question_row)
+        run_single_demo(selected_query_id, selected_language, embedding, variant, model, kb, question_row)
 
 
-def run_single_demo(query_id, language, embedding, variant, model, kb, question_row):
-    """Run a single model demonstration."""
-
-    run_row = get_matching_run(query_id, language, embedding, variant, model)
-
-    if run_row is None:
-        st.error(f"No recorded experiment exists for this configuration: {query_id}, {language}, {embedding}, {variant}, {model}")
-        return
-
-    st.success("Replaying a recorded experiment. No new model inference is being performed.")
-    st.divider()
-
-    # STEP 1 - USER QUERY
-    st.markdown("### STEP 1 - USER QUERY")
-    st.write(f"**Query ID:** {query_id}")
-    st.write(f"**Language:** {language}")
-    st.write("**Original Query:**")
-    st.text(run_row['query_text'])
-
-    st.divider()
-
-    # STEP 2 - QUERY PROCESSING
-    st.markdown("### STEP 2 - QUERY PROCESSING")
-    st.write("**Original Query:**")
-    st.text(run_row['query_text'])
-
-    norm_query = run_row.get('normalized_query')
-    norm_status = run_row.get('normalization_status')
-
-    if pd.notna(norm_query) and norm_query:
-        st.write("**Normalized Query:**")
-        st.text(norm_query)
-        st.write(f"**Normalization Status:** {norm_status}")
-    else:
-        st.write("**Normalized Query:** Not available in recorded data.")
-        if pd.notna(norm_status):
-            st.write(f"**Normalization Status:** {norm_status}")
-
-    st.divider()
-
-    # STEP 3 - TEXT EMBEDDING
-    st.markdown("### STEP 3 - TEXT EMBEDDING")
-    st.write(f"**Selected Embedding Model:** {embedding}")
-    st.info(
-        "This step converts the (normalized) query into a vector representation for semantic search. "
-        "The embedding model maps text to a high-dimensional space where semantically similar "
-        "passages are close together. This is an explanation of the recorded configuration; "
-        "no new embedding is being computed."
-    )
-
-    st.divider()
-
-    # STEP 4 - PASSAGE RETRIEVAL
-    st.markdown("### STEP 4 - PASSAGE RETRIEVAL")
-    retrieved_ids_str = run_row.get('retrieved_ids')
-    scores_str = run_row.get('scores')
-
-    if pd.notna(retrieved_ids_str) and retrieved_ids_str:
-        try:
-            retrieved_ids = json.loads(retrieved_ids_str)
-            scores = []
-            if pd.notna(scores_str) and scores_str:
-                try:
-                    scores = json.loads(scores_str)
-                except:
-                    pass
-
-            if retrieved_ids:
-                st.write("**Retrieved Passage IDs (ranked):**")
-                for i, pid in enumerate(retrieved_ids):
-                    score_info = f" (score: {scores[i]:.4f})" if i < len(scores) else ""
-                    st.write(f"  {i+1}. {pid}{score_info}")
-            else:
-                st.write("No passages retrieved.")
-        except:
-            st.write("**Retrieved Passage IDs:** Could not parse stored IDs.")
-    else:
-        st.write("No retrieval data available.")
-
-    st.divider()
-
-    # STEP 5 - RETRIEVED HANDBOOK PASSAGES
-    st.markdown("### STEP 5 - RETRIEVED HANDBOOK PASSAGES")
-
-    retrieved_ids_str = run_row.get('retrieved_ids')
-    scores_str = run_row.get('scores')
-    gold_passage_ids = question_row.get('gold_passage_ids', '')
-    gold_ids = [x.strip() for x in str(gold_passage_ids).split(',') if x.strip()] if gold_passage_ids else []
-
-    if pd.notna(retrieved_ids_str) and retrieved_ids_str:
-        try:
-            retrieved_ids = json.loads(retrieved_ids_str)
-            scores = []
-            if pd.notna(scores_str) and scores_str:
-                try:
-                    scores = json.loads(scores_str)
-                except:
-                    pass
-
-            if retrieved_ids:
-                for i, pid in enumerate(retrieved_ids):
-                    is_gold = pid in gold_ids
-                    score_info = f" | Score: {scores[i]:.4f}" if i < len(scores) else ""
-
-                    st.markdown(f"**{i+1}. {pid}** {'[GOLD PASSAGE]' if is_gold else ''}{score_info}")
-
-                    if pid in kb:
-                        passage = kb[pid]
-                        meta_parts = []
-                        if passage.get('handbook_section'):
-                            meta_parts.append(f"Section: {passage['handbook_section']}")
-                        if passage.get('handbook_page'):
-                            meta_parts.append(f"Page: {passage['handbook_page']}")
-                        if passage.get('title'):
-                            meta_parts.append(f"Title: {passage['title']}")
-                        if meta_parts:
-                            st.caption(" | ".join(meta_parts))
-
-                        st.text_area(
-                            "Passage Text",
-                            value=passage['text'],
-                            height=200,
-                            key=f"passage_{pid}_{i}",
-                            disabled=True
-                        )
-                    else:
-                        st.error(f"Passage ID {pid} not found in knowledge base.")
-                    st.divider()
-            else:
-                st.write("No passages were retrieved for this query.")
-        except Exception as e:
-            st.error(f"Could not parse retrieved IDs: {e}")
-    else:
-        st.write("No retrieval data available.")
-
-    if not gold_ids:
-        st.caption("Gold passage IDs not available in recorded data.")
-
-    st.divider()
-
-    # STEP 6 - PROMPT CONTEXT
-    st.markdown("### STEP 6 - CONTEXT SENT TO THE MODEL")
-    st.write(f"**Prompt Variant:** {variant}")
-    st.write(f"**Generation Model:** {model}")
-
-    if variant == 'no_context':
-        st.write("**Mode:** Closed-book (no context provided)")
-    else:
-        st.write("**Mode:** Open-book (retrieved passages provided as context)")
-        st.info(
-            "Exact historical prompt context was not stored. The passages above are the recorded retrieval results."
-        )
-
-    st.divider()
-
-    # STEP 7 - GENERATED ANSWER
-    st.markdown("### STEP 7 - GENERATED ANSWER")
-    answer = run_row.get('raw_answer')
-    if pd.notna(answer) and answer:
-        st.text_area("Recorded Answer", value=answer, height=200, disabled=True)
-    else:
-        st.write("No recorded answer available.")
-
-    st.divider()
-
-    # STEP 8 - EVALUATION
-    st.markdown("### STEP 8 - EVALUATION")
-    outcome = run_row.get('outcome')
-    judge_label = run_row.get('judge_label')
-    judge_reason = run_row.get('judge_reason')
-    auto_pass = run_row.get('auto_pass')
-    stage = run_row.get('stage')
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        if outcome == 'pass':
-            st.success("**Outcome: PASS**")
-        else:
-            st.error("**Outcome: FAIL**")
-
-    with col2:
-        if pd.notna(auto_pass):
-            st.write(f"**Auto-pass:** {'Yes' if auto_pass == 1 else 'No'}")
-        else:
-            st.write("**Auto-pass:** Not available")
-
-    with col3:
-        if pd.notna(judge_label):
-            st.write(f"**Judge Label:** {judge_label}")
-        else:
-            st.write("**Judge Label:** Not available")
-
-    if pd.notna(judge_reason):
-        st.write("**Judge Reason:**")
-        st.text(judge_reason)
-
-    if pd.notna(stage):
-        st.caption(f"Evaluation Stage: {stage}")
-
-    st.caption("Note: Judge labels are AI-assisted provisional judgements. Full human adjudication is pending.")
-
-
-def run_comparison(query_id, language, embedding, variant, models, kb, question_row):
-    """Run comparison between both models."""
-
-    st.success("Replaying recorded experiments. No new model inference is being performed.")
-    st.divider()
-
-    # Show question info
-    st.subheader("Question")
-    st.write(f"**Query ID:** {query_id} | **Language:** {language}")
-    st.text(question_row['query'])
-
-    if pd.notna(question_row.get('gold_answer')) and question_row['gold_answer']:
-        st.write(f"**Gold Answer:** {question_row['gold_answer']}")
-
-    st.divider()
-
-    # Configuration info
-    st.subheader("Experiment Configuration")
-    col1, col2, col3, col4 = st.columns(4)
-    with col1:
-        st.write(f"**Embedding:** {embedding}")
-    with col2:
-        st.write(f"**Variant:** {variant}")
-    with col3:
-        st.write(f"**Query:** {query_id}")
-    with col4:
-        st.write(f"**Language:** {language}")
-
-    st.divider()
-
-    # Get runs for both models
-    cols = st.columns(2)
-
-    # Track which models have data
-    models_with_data = []
-    models_without_data = []
-
-    for idx, model in enumerate(sorted(models)):
-        run_row = get_matching_run(query_id, language, embedding, variant, model)
-
-        if run_row is None:
-            models_without_data.append(model)
-        else:
-            models_with_data.append((model, run_row))
-
-    # If no models have data, show clear message
-    if not models_with_data:
-        st.warning(
-            f"No recorded experiments exist for this combination: "
-            f"embedding={embedding}, variant={variant}. "
-            f"This configuration was not part of the experiment grid."
-        )
-        st.caption(
-            "Experiment grid: e5 has base, defense, normalize, defense+normalize. "
-            "LaBSE and MuRIL only have base variant."
-        )
-        return
-
-    # If only one model has data, show single column with note
-    if len(models_with_data) == 1:
-        model, run_row = models_with_data[0]
-        st.info(f"Only {model} has a recorded result for this configuration. The other model has no recorded experiment.")
-
-        with st.container():
-            st.subheader(model)
-            display_model_results(run_row, model, kb, question_row, gold_ids=get_gold_ids(question_row))
-    else:
-        # Both models have data - show two columns
-        for idx, (model, run_row) in enumerate(models_with_data):
-            with cols[idx]:
-                st.subheader(model)
-                display_model_results(run_row, model, kb, question_row, gold_ids=get_gold_ids(question_row))
-
-    st.divider()
-    st.caption("Note: Judge labels are AI-assisted provisional judgements. Full human adjudication is pending.")
-
-
-def get_gold_ids(question_row):
-    """Extract gold passage IDs from question row."""
-    gold_passage_ids = question_row.get('gold_passage_ids', '')
-    return [x.strip() for x in str(gold_passage_ids).split(',') if x.strip()] if gold_passage_ids else []
-
-
-def display_model_results(run_row, model, kb, question_row, gold_ids):
-    """Display results for a single model in comparison view."""
-    # STEP 2 - Query Processing
-    st.markdown("**Query Processing**")
-    norm_query = run_row.get('normalized_query')
-    norm_status = run_row.get('normalization_status')
-    if pd.notna(norm_query) and norm_query:
-        st.text(f"Normalized: {norm_query}")
-        st.caption(f"Status: {norm_status}")
-    else:
-        st.caption("Normalization not applied or not stored.")
-
-    # STEP 4 - Retrieval
-    st.markdown("**Retrieved Passages**")
-    retrieved_ids_str = run_row.get('retrieved_ids')
-    scores_str = run_row.get('scores')
-
-    if pd.notna(retrieved_ids_str) and retrieved_ids_str:
-        try:
-            retrieved_ids = json.loads(retrieved_ids_str)
-            scores = []
-            if pd.notna(scores_str) and scores_str:
-                try:
-                    scores = json.loads(scores_str)
-                except:
-                    pass
-
-            for i, pid in enumerate(retrieved_ids):
-                is_gold = pid in gold_ids
-                score_info = f" (score: {scores[i]:.4f})" if i < len(scores) else ""
-                if is_gold:
-                    st.success(f"{i+1}. {pid} [GOLD]{score_info}")
-                else:
-                    st.write(f"{i+1}. {pid}{score_info}")
-        except:
-            st.write("Could not parse retrieval IDs")
-    else:
-        st.write("No retrieval data")
-
-    # STEP 5 - Passage Text (abbreviated for comparison view)
-    st.markdown("**Passage Text**")
-    if pd.notna(retrieved_ids_str) and retrieved_ids_str:
-        try:
-            retrieved_ids = json.loads(retrieved_ids_str)
-            for i, pid in enumerate(retrieved_ids):
-                if pid in kb:
-                    passage = kb[pid]
-                    is_gold = pid in gold_ids
-                    prefix = "[GOLD] " if is_gold else ""
-                    st.caption(f"{i+1}. {prefix}{pid}")
-                    st.text_area(
-                        f"Passage {pid}",
-                        value=passage['text'][:500] + ("..." if len(passage['text']) > 500 else ""),
-                        height=120,
-                        key=f"comp_{model}_{pid}_{i}",
-                        disabled=True
-                    )
-                else:
-                    st.error(f"{pid} not in KB")
-        except:
-            pass
-
-    # STEP 7 - Answer
-    st.markdown("**Generated Answer**")
-    answer = run_row.get('raw_answer')
-    if pd.notna(answer) and answer:
-        st.text_area(f"Answer ({model})", value=answer, height=150, key=f"answer_{model}", disabled=True)
-    else:
-        st.write("No recorded answer")
-
-    # STEP 8 - Evaluation
-    st.markdown("**Evaluation**")
-    outcome = run_row.get('outcome')
-    judge_label = run_row.get('judge_label')
-    auto_pass = run_row.get('auto_pass')
-
-    if outcome == 'pass':
-        st.success("Outcome: PASS")
-    else:
-        st.error("Outcome: FAIL")
-
-    if pd.notna(auto_pass):
-        st.write(f"Auto-pass: {'Yes' if auto_pass == 1 else 'No'}")
-    if pd.notna(judge_label):
-        st.write(f"Judge Label: {judge_label}")
+# Add get_run_by_id to data module (monkey-patch for now)
+if not hasattr(data, 'get_run_by_id'):
+    data.get_run_by_id = get_run_by_id
 
 
 if __name__ == "__main__":

@@ -250,6 +250,24 @@ def load_kb(csv_path: str = 'kb/knowledge_base.csv') -> Dict[str, Dict]:
     return passages
 
 
+def load_gold_passages(csv_path: str = 'datasets/v3.1/gold_passages.csv') -> Dict[str, Dict]:
+    """Load gold passages with metadata from the v3.1 dataset file."""
+    if not Path(csv_path).exists():
+        return {}
+
+    passages = {}
+    with open(csv_path, 'r', encoding='utf-8-sig') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            passages[row['passage_id']] = {
+                'text': row['text'],
+                'title': row.get('title', ''),
+                'handbook_section': row.get('handbook_section', ''),
+                'handbook_page': row.get('handbook_page', '')
+            }
+    return passages
+
+
 def load_analysis_table(table_name: str, analysis_dir: str = 'reports/results_v1/analysis') -> Optional[pd.DataFrame]:
     """Load a committed analysis table (T1-T11) from results_v1."""
     table_files = {
@@ -282,29 +300,74 @@ def get_db_stats(db_path: Optional[str] = None) -> Dict[str, int]:
     """Get basic database statistics (run count, judgment count, etc.)."""
     if db_path is None:
         db_path = get_db_path()
-    
+
     if not db_path or not Path(db_path).exists():
         return {}
-    
+
     db_uri = f"file:{db_path}?mode=ro"
     conn = sqlite3.connect(db_uri, uri=True)
-    
+
     stats = {}
-    
+
     try:
         stats['total_runs'] = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
     except Exception:
         stats['total_runs'] = 0
-    
+
     try:
         stats['total_judgments'] = conn.execute("SELECT COUNT(*) FROM judgments").fetchone()[0]
     except Exception:
         stats['total_judgments'] = 0
-    
+
     try:
         stats['ok_runs'] = conn.execute("SELECT COUNT(*) FROM runs WHERE status='ok'").fetchone()[0]
     except Exception:
         stats['ok_runs'] = 0
-    
+
     conn.close()
     return stats
+
+
+def get_available_configs_for_question(query_id: str, db_path: Optional[str] = None) -> pd.DataFrame:
+    """
+    Get all valid (embedding, variant, model) combinations that have exactly one ok run
+    for the given question_id. Returns a DataFrame with columns:
+    query_id, language, embedding, variant, llm, run_id
+    """
+    if db_path is None:
+        db_path = get_db_path()
+
+    if not db_path or not Path(db_path).exists():
+        return pd.DataFrame()
+
+    db_uri = f"file:{db_path}?mode=ro"
+    conn = sqlite3.connect(db_uri, uri=True)
+    conn.row_factory = sqlite3.Row
+
+    query = """
+        SELECT
+            r.query_id,
+            r.language,
+            r.embedding,
+            r.variant,
+            r.llm,
+            r.run_id,
+            r.status
+        FROM runs r
+        WHERE r.query_id = ?
+        AND r.variant != 'no_context'
+        AND r.status = 'ok'
+    """
+
+    df = pd.read_sql_query(query, conn, params=(query_id,))
+    conn.close()
+
+    # Group by (language, embedding, variant, llm) and keep only those with exactly one run
+    if not df.empty:
+        grouped = df.groupby(['language', 'embedding', 'variant', 'llm']).size().reset_index(name='count')
+        valid = grouped[grouped['count'] == 1]
+        # Merge back to get run_id
+        df = df.merge(valid[['language', 'embedding', 'variant', 'llm']],
+                      on=['language', 'embedding', 'variant', 'llm'], how='inner')
+
+    return df

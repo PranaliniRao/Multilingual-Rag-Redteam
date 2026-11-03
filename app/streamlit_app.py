@@ -65,14 +65,15 @@ st.set_page_config(
 )
 
 # Import views
-from app.views import overview, results, question_explorer, dataset, interactive_rag_simulator
+from app.views import interactive_rag_simulator, overview, results, question_explorer, dataset
 
 # Define pages using st.Page with callable functions
+# Interactive RAG Simulator is the DEFAULT (first) page
 pages = [
+    st.Page(interactive_rag_simulator.render, title="Interactive RAG Simulator", url_path="interactive-rag-simulator"),
     st.Page(overview.render, title="Overview", url_path="overview"),
     st.Page(results.render, title="Results", url_path="results"),
     st.Page(question_explorer.render, title="Question Explorer", url_path="question-explorer"),
-    st.Page(interactive_rag_simulator.render, title="Interactive RAG Simulator", url_path="interactive-rag-simulator"),
     st.Page(dataset.render, title="Dataset", url_path="dataset"),
 ]
 
