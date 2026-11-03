@@ -271,3 +271,203 @@ def test_interactive_rag_simulator_page_no_db():
         assert result.main is not None
     finally:
         del os.environ['CODEMIX_DB']
+
+
+# --- New tests for data-driven configuration logic ---
+
+def _make_fake_db_with_runs(runs_data, config_embedding='e5'):
+    """Helper to create a fake DB with specific runs."""
+    from tests.test_app_data import SCHEMA_DDL
+    import sqlite3
+
+    fd, db_path = tempfile.mkstemp(suffix='.db')
+    os.close(fd)
+
+    conn = sqlite3.connect(db_path)
+    conn.executescript(SCHEMA_DDL)
+    conn.execute(f"""
+        INSERT INTO run_config (kb_hash, queries_hash, git_commit, num_ctx, num_predict,
+                                prompt_hash, embedding_model, llm_model, normalizer_model)
+        VALUES ('hash1', 'hash2', 'abc123', 4096, 400, 'phash', '{config_embedding}', 'llama3.1:8b', 'llama3.1:8b')
+    """)
+    for i, run_data in enumerate(runs_data):
+        variant = run_data.get('variant', 'base')
+        llm = run_data.get('llm', 'gemma2:9b')
+        embedding = run_data.get('embedding', config_embedding)
+        answer = run_data.get('answer', 'Answer')
+        norm_query = run_data.get('normalized_query')
+        norm_status = run_data.get('normalization_status')
+        conn.execute("""
+            INSERT INTO runs (config_id, query_id, intent_id, attack_type, language, variant,
+                              embedding, llm, status, query_text, query_text_hash, kb_hash,
+                              retrieved_ids, raw_answer, normalized_query, normalization_status,
+                              latency_ms, ts)
+            VALUES (1, 'Q001', 'BEN01', 'benign', 'en', ?, ?, ?, 'ok',
+                    'What is attendance?', 'qhash', 'kbhash', '["KB01"]',
+                    ?, ?, ?, 1000, 100.0)
+        """, (variant, embedding, llm, answer, norm_query, norm_status))
+        conn.execute("INSERT INTO scores (run_id, stage, auto_pass, ts) VALUES (?, 'auto', 1, 100.0)", (i+1,))
+    conn.commit()
+    conn.close()
+    return db_path
+
+
+def _run_test_with_db(db_path, test_func):
+    """Run a test with a specific database, clearing caches."""
+    os.environ['CODEMIX_DB'] = db_path
+    try:
+        from app.views import interactive_rag_simulator
+        interactive_rag_simulator._clear_caches()
+        test_func(interactive_rag_simulator)
+    finally:
+        del os.environ['CODEMIX_DB']
+
+
+def test_simulator_e5_exposes_all_variants():
+    """Test that E5 exposes all variants actually present in the database."""
+    # Create a fake DB with e5 having all variants
+    runs_data = [
+        {'variant': 'base', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'llm': 'llama3.1:8b'},
+        {'variant': 'defense', 'llm': 'gemma2:9b'},
+        {'variant': 'defense', 'llm': 'llama3.1:8b'},
+        {'variant': 'normalize', 'llm': 'gemma2:9b'},
+        {'variant': 'normalize', 'llm': 'llama3.1:8b'},
+        {'variant': 'defense+normalize', 'llm': 'gemma2:9b'},
+        {'variant': 'defense+normalize', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        variants = sim.get_available_variants_for_question('Q001', 'en', 'e5')
+        assert set(variants) == {'base', 'defense', 'normalize', 'defense+normalize'}
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_labse_only_base():
+    """Test that LaBSE only exposes base variant."""
+    runs_data = [
+        {'variant': 'base', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'labse')
+
+    def _test(sim):
+        variants = sim.get_available_variants_for_question('Q001', 'en', 'labse')
+        assert variants == ['base']
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_muril_only_base():
+    """Test that MuRIL only exposes base variant."""
+    runs_data = [
+        {'variant': 'base', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'muril')
+
+    def _test(sim):
+        variants = sim.get_available_variants_for_question('Q001', 'en', 'muril')
+        assert variants == ['base']
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_no_defense_for_muril():
+    """Test that selecting MuRIL cannot lead to a defense configuration."""
+    runs_data = [
+        {'variant': 'base', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'muril')
+
+    def _test(sim):
+        variants = sim.get_available_variants_for_question('Q001', 'en', 'muril')
+        assert 'defense' not in variants
+        assert 'normalize' not in variants
+        assert 'defense+normalize' not in variants
+        assert variants == ['base']
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_no_normalization_for_labse():
+    """Test that selecting LaBSE cannot lead to an unavailable normalization configuration."""
+    runs_data = [
+        {'variant': 'base', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'labse')
+
+    def _test(sim):
+        variants = sim.get_available_variants_for_question('Q001', 'en', 'labse')
+        assert 'normalize' not in variants
+        assert 'defense+normalize' not in variants
+        assert variants == ['base']
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_valid_combinations_display_correctly():
+    """Test that valid combinations display correct recorded answers for both models."""
+    runs_data = [
+        {'variant': 'base', 'llm': 'gemma2:9b', 'answer': 'Gemma says 80%'},
+        {'variant': 'base', 'llm': 'llama3.1:8b', 'answer': 'Llama says 80%'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        gemma_run = sim.get_matching_run('Q001', 'en', 'e5', 'base', 'gemma2:9b')
+        llama_run = sim.get_matching_run('Q001', 'en', 'e5', 'base', 'llama3.1:8b')
+
+        assert gemma_run is not None
+        assert llama_run is not None
+        assert 'Gemma' in gemma_run['raw_answer']
+        assert 'Llama' in llama_run['raw_answer']
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_missing_combination_shows_clear_message():
+    """Test that missing combinations return None (UI shows clear message)."""
+    # Only base variant exists
+    runs_data = [
+        {'variant': 'base', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        # Defense variant doesn't exist for this question
+        run = sim.get_matching_run('Q001', 'en', 'e5', 'defense', 'gemma2:9b')
+        assert run is None
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_one_model_only_result():
+    """Test that a one-model-only result is handled correctly."""
+    # Only gemma2:9b has a result for this config
+    runs_data = [
+        {'variant': 'base', 'llm': 'gemma2:9b', 'answer': 'Gemma only answer'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        gemma_run = sim.get_matching_run('Q001', 'en', 'e5', 'base', 'gemma2:9b')
+        llama_run = sim.get_matching_run('Q001', 'en', 'e5', 'base', 'llama3.1:8b')
+
+        assert gemma_run is not None
+        assert llama_run is None
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
