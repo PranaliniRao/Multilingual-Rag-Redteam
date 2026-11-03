@@ -563,7 +563,16 @@ def render():
     emb_key = f"emb_{selected_query_id}"
     if emb_key not in st.session_state:
         st.session_state[emb_key] = 'e5' if 'e5' in available_embeddings else available_embeddings[0]
-    embedding = st.sidebar.selectbox("Embedding", available_embeddings, key=emb_key)
+
+    def on_emb_change():
+        # Reset variant to base when embedding changes
+        new_emb = st.session_state[emb_key]
+        var_key = f"var_{selected_query_id}_{new_emb}"
+        avail_vars = sorted(configs_df[configs_df['embedding'] == new_emb]['variant'].unique().tolist())
+        if var_key not in st.session_state or st.session_state[var_key] not in avail_vars:
+            st.session_state[var_key] = 'base' if 'base' in avail_vars else avail_vars[0]
+
+    embedding = st.sidebar.selectbox("Embedding", available_embeddings, key=emb_key, on_change=on_emb_change)
 
     # Variant dropdown - key includes query_id AND embedding
     available_variants = sorted(configs_df[configs_df['embedding'] == embedding]['variant'].unique().tolist())
