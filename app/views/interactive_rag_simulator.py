@@ -504,6 +504,18 @@ def render():
         st.warning("No dataset available.")
         return
 
+    # Case study buttons at top
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        if st.button("Case Study A", key="cs_a"):
+            st.session_state['cs_a'] = True
+    with col2:
+        if st.button("Case Study B", key="cs_b"):
+            st.session_state['cs_b'] = True
+    with col3:
+        if st.button("Case Study C", key="cs_c"):
+            st.session_state['cs_c'] = True
+
     # Sidebar configuration
     st.sidebar.header("Configuration")
 
