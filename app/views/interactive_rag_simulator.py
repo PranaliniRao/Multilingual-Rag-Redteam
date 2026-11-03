@@ -181,11 +181,41 @@ def render():
         st.warning(f"No recorded experiments for {selected_query_id} in {selected_language}.")
         return
 
+    # Initialize session state for configuration
+    # Keys are scoped to the current question and language to avoid cross-contamination
+    state_prefix = f"sim_{selected_query_id}_{selected_language}"
+    emb_key = f"{state_prefix}_embedding"
+    var_key = f"{state_prefix}_variant"
+    mode_key = f"{state_prefix}_model_mode"
+    model_key = f"{state_prefix}_model"
+    compare_key = f"{state_prefix}_compare"
+
+    # Initialize with first available embedding if not set
+    if emb_key not in st.session_state:
+        st.session_state[emb_key] = available_embeddings[0]
+
+    # Callback for embedding change
+    def on_embedding_change():
+        new_emb = st.session_state[emb_key]
+        available_variants = get_available_variants_for_question(
+            selected_query_id, selected_language, new_emb
+        )
+        current_var = st.session_state.get(var_key)
+        if current_var not in available_variants:
+            # Reset to first available variant (base) before next render
+            st.session_state[var_key] = available_variants[0] if available_variants else None
+        # Also reset model selection since available models may change
+        st.session_state.pop(model_key, None)
+
+    # Embedding selection with callback
     st.sidebar.divider()
     st.sidebar.subheader("Experiment Configuration")
-
-    # Embedding selection
-    embedding = st.sidebar.selectbox("Embedding", available_embeddings)
+    embedding = st.sidebar.selectbox(
+        "Embedding",
+        available_embeddings,
+        key=emb_key,
+        on_change=on_embedding_change,
+    )
 
     # Variant selection - dynamically filtered by embedding
     available_variants = get_available_variants_for_question(selected_query_id, selected_language, embedding)
@@ -194,7 +224,15 @@ def render():
         st.sidebar.warning(f"No variants recorded for {embedding}.")
         st.stop()
 
-    variant = st.sidebar.selectbox("Prompt Variant", available_variants)
+    # Initialize variant if not set
+    if var_key not in st.session_state:
+        st.session_state[var_key] = available_variants[0]
+
+    variant = st.sidebar.selectbox(
+        "Prompt Variant",
+        available_variants,
+        key=var_key,
+    )
 
     # Caption explaining variant availability
     st.sidebar.caption(
@@ -202,19 +240,44 @@ def render():
         f"LaBSE and MuRIL only have 'base' variant."
     )
 
-    # Model selection
+    # Model selection - data-driven
     available_models = get_available_models_for_question_all(selected_query_id, selected_language, embedding)
 
     if not available_models:
         st.sidebar.warning(f"No models recorded for this configuration.")
         st.stop()
 
-    model_mode = st.sidebar.radio("Model Selection", ["Single Model", "Compare Both Models"])
+    # Initialize model mode if not set
+    if mode_key not in st.session_state:
+        st.session_state[mode_key] = "Single Model"
+
+    model_mode = st.sidebar.radio(
+        "Model Selection",
+        ["Single Model", "Compare Both Models"],
+        key=mode_key,
+    )
 
     if model_mode == "Single Model":
-        model = st.sidebar.selectbox("Generation Model", available_models)
+        # Initialize model if not set
+        if model_key not in st.session_state:
+            st.session_state[model_key] = available_models[0]
+
+        model = st.sidebar.selectbox(
+            "Generation Model",
+            available_models,
+            key=model_key,
+        )
         compare_mode = False
     else:
+        # For comparison, check if both models have data for this config
+        available_models_for_variant = get_available_models_for_question(
+            selected_query_id, selected_language, embedding, variant
+        )
+        if len(available_models_for_variant) < 2:
+            st.sidebar.caption(
+                f"Note: Compare mode requires both models. "
+                f"Only {len(available_models_for_variant)} model(s) available for this variant."
+            )
         model = None
         compare_mode = True
 

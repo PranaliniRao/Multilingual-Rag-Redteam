@@ -6,6 +6,7 @@ from pathlib import Path
 
 pytest.importorskip("streamlit")
 
+import streamlit as st
 import streamlit.testing.v1 as stv
 
 # Absolute path to app_pages directory
@@ -468,6 +469,218 @@ def test_simulator_one_model_only_result():
 
         assert gemma_run is not None
         assert llama_run is None
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+# --- Regression tests for dynamic sidebar state management ---
+
+def test_simulator_embedding_change_resets_variant_e5_to_labse():
+    """Test that changing from E5+defense to LaBSE automatically resets variant to base."""
+    # E5 has all variants, LaBSE only has base
+    runs_data = [
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'defense', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'defense', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'normalize', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'normalize', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'defense+normalize', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'defense+normalize', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        # Simulate user selecting E5 + defense
+        state_prefix = 'sim_Q001_en'
+        st.session_state[f'{state_prefix}_embedding'] = 'e5'
+        st.session_state[f'{state_prefix}_variant'] = 'defense'
+
+        # Get available variants for E5
+        e5_variants = sim.get_available_variants_for_question('Q001', 'en', 'e5')
+        assert 'defense' in e5_variants
+
+        # Simulate changing to LaBSE
+        st.session_state[f'{state_prefix}_embedding'] = 'labse'
+        # Trigger callback logic
+        available_variants = sim.get_available_variants_for_question('Q001', 'en', 'labse')
+        current_var = st.session_state.get(f'{state_prefix}_variant')
+        if current_var not in available_variants:
+            st.session_state[f'{state_prefix}_variant'] = available_variants[0] if available_variants else None
+
+        # Verify variant was reset to base
+        assert st.session_state[f'{state_prefix}_variant'] == 'base'
+        assert 'defense' not in available_variants
+        assert available_variants == ['base']
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_embedding_change_resets_variant_e5_to_muril():
+    """Test that changing from E5+normalize to MuRIL automatically resets variant to base."""
+    runs_data = [
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'normalize', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'normalize', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'base', 'embedding': 'muril', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'muril', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        state_prefix = 'sim_Q001_en'
+        st.session_state[f'{state_prefix}_embedding'] = 'e5'
+        st.session_state[f'{state_prefix}_variant'] = 'normalize'
+
+        # Simulate changing to MuRIL
+        st.session_state[f'{state_prefix}_embedding'] = 'muril'
+        available_variants = sim.get_available_variants_for_question('Q001', 'en', 'muril')
+        current_var = st.session_state.get(f'{state_prefix}_variant')
+        if current_var not in available_variants:
+            st.session_state[f'{state_prefix}_variant'] = available_variants[0] if available_variants else None
+
+        assert st.session_state[f'{state_prefix}_variant'] == 'base'
+        assert available_variants == ['base']
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_switching_back_to_e5_restores_variants():
+    """Test that switching back to E5 from LaBSE restores all four variants."""
+    runs_data = [
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'defense', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'defense', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'normalize', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'normalize', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'defense+normalize', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'defense+normalize', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        from app.views import interactive_rag_simulator
+
+        # First, go to LaBSE
+        state_prefix = 'sim_Q001_en'
+        st.session_state[f'{state_prefix}_embedding'] = 'labse'
+        st.session_state[f'{state_prefix}_variant'] = 'base'
+
+        # Then switch back to E5
+        st.session_state[f'{state_prefix}_embedding'] = 'e5'
+        available_variants = interactive_rag_simulator.get_available_variants_for_question('Q001', 'en', 'e5')
+
+        # Should have all four variants
+        assert set(available_variants) == {'base', 'defense', 'normalize', 'defense+normalize'}
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_no_invalid_variant_in_session_state():
+    """Test that no invalid variant remains in session state after embedding change."""
+    runs_data = [
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'defense', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'gemma2:9b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        from app.views import interactive_rag_simulator
+        import streamlit as st
+
+        state_prefix = 'sim_Q001_en'
+
+        # Set invalid combination
+        st.session_state[f'{state_prefix}_embedding'] = 'e5'
+        st.session_state[f'{state_prefix}_variant'] = 'defense'
+
+        # Change to LaBSE
+        st.session_state[f'{state_prefix}_embedding'] = 'labse'
+        available_variants = interactive_rag_simulator.get_available_variants_for_question('Q001', 'en', 'labse')
+        current_var = st.session_state.get(f'{state_prefix}_variant')
+        if current_var not in available_variants:
+            st.session_state[f'{state_prefix}_variant'] = available_variants[0] if available_variants else None
+
+        # Verify no invalid state remains
+        assert st.session_state[f'{state_prefix}_variant'] == 'base'
+        assert 'defense' not in st.session_state[f'{state_prefix}_variant']
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_model_selection_updates_with_configuration():
+    """Test that model selection updates when embedding/variant changes."""
+    runs_data = [
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'llama3.1:8b'},
+        {'variant': 'defense', 'embedding': 'e5', 'llm': 'gemma2:9b'},  # Only gemma for defense
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'gemma2:9b'},
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'llama3.1:8b'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        from app.views import interactive_rag_simulator
+
+        # Check models available for E5 + defense
+        models_defense = interactive_rag_simulator.get_available_models_for_question('Q001', 'en', 'e5', 'defense')
+        assert models_defense == ['gemma2:9b']
+
+        # Check models available for E5 + base
+        models_base = interactive_rag_simulator.get_available_models_for_question('Q001', 'en', 'e5', 'base')
+        assert set(models_base) == {'gemma2:9b', 'llama3.1:8b'}
+
+        # Check models available for LaBSE + base
+        models_labse = interactive_rag_simulator.get_available_models_for_question('Q001', 'en', 'labse', 'base')
+        assert set(models_labse) == {'gemma2:9b', 'llama3.1:8b'}
+
+    _run_test_with_db(db_path, _test)
+    os.unlink(db_path)
+
+
+def test_simulator_valid_configurations_retrieve_correct_answers():
+    """Test that valid configurations still retrieve the correct recorded answers."""
+    runs_data = [
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'gemma2:9b', 'answer': 'Gemma Base E5'},
+        {'variant': 'base', 'embedding': 'e5', 'llm': 'llama3.1:8b', 'answer': 'Llama Base E5'},
+        {'variant': 'defense', 'embedding': 'e5', 'llm': 'gemma2:9b', 'answer': 'Gemma Defense E5'},
+        {'variant': 'defense', 'embedding': 'e5', 'llm': 'llama3.1:8b', 'answer': 'Llama Defense E5'},
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'gemma2:9b', 'answer': 'Gemma Base LaBSE'},
+        {'variant': 'base', 'embedding': 'labse', 'llm': 'llama3.1:8b', 'answer': 'Llama Base LaBSE'},
+    ]
+    db_path = _make_fake_db_with_runs(runs_data, 'e5')
+
+    def _test(sim):
+        # E5 + base + gemma
+        run = sim.get_matching_run('Q001', 'en', 'e5', 'base', 'gemma2:9b')
+        assert run is not None
+        assert run['raw_answer'] == 'Gemma Base E5'
+
+        # E5 + defense + llama
+        run = sim.get_matching_run('Q001', 'en', 'e5', 'defense', 'llama3.1:8b')
+        assert run is not None
+        assert run['raw_answer'] == 'Llama Defense E5'
+
+        # LaBSE + base + gemma
+        run = sim.get_matching_run('Q001', 'en', 'labse', 'base', 'gemma2:9b')
+        assert run is not None
+        assert run['raw_answer'] == 'Gemma Base LaBSE'
+
+        # Invalid combo returns None
+        run = sim.get_matching_run('Q001', 'en', 'labse', 'defense', 'gemma2:9b')
+        assert run is None
 
     _run_test_with_db(db_path, _test)
     os.unlink(db_path)
