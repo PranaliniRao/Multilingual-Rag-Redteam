@@ -485,6 +485,12 @@ def get_run_by_id(run_id: int) -> pd.Series:
     return match.iloc[0] if not match.empty else None
 
 
+def pick(label, options, key):
+    if st.session_state.get(key) not in options:
+        st.session_state[key] = options[0]
+    return st.sidebar.selectbox(label, options, key=key)
+
+
 def render():
     st.title("Interactive RAG Simulator")
 
@@ -504,104 +510,40 @@ def render():
         st.warning("No dataset available.")
         return
 
-    # Case study buttons at top
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        if st.button("Case Study A", key="cs_a"):
-            st.session_state['cs_a'] = True
-    with col2:
-        if st.button("Case Study B", key="cs_b"):
-            st.session_state['cs_b'] = True
-    with col3:
-        if st.button("Case Study C", key="cs_c"):
-            st.session_state['cs_c'] = True
-
     # Sidebar configuration
     st.sidebar.header("Configuration")
 
-    # Question selection
-    st.sidebar.subheader("Question Selection")
-
-    intents = ['All'] + sorted(queries['intent_id'].unique().tolist())
-    selected_intent = st.sidebar.selectbox("Filter by Intent", intents)
-
-    if selected_intent != 'All':
-        intent_queries = queries[queries['intent_id'] == selected_intent]
-    else:
-        intent_queries = queries
-
     # Language selection
     languages = ['en', 'kn', 'kn-en', 'hi', 'hi-en']
-    selected_language = st.sidebar.selectbox("Language", languages)
+    selected_language = pick("Language", languages, "sim_language")
 
     # Filter questions by language
-    lang_queries = intent_queries[intent_queries['language'] == selected_language]
+    lang_queries = queries[queries['language'] == selected_language]
 
     if lang_queries.empty:
-        st.warning(f"No questions found for intent '{selected_intent}' in language '{selected_language}'.")
+        st.warning(f"No questions found for language '{selected_language}'.")
         return
 
-    # Question dropdown
-    question_options = {}
-    for _, row in lang_queries.iterrows():
-        label = f"{row['query_id']}: {row['query'][:80]}{'...' if len(row['query']) > 80 else ''}"
-        question_options[label] = row['query_id']
-
-    selected_label = st.sidebar.selectbox("Select Question", list(question_options.keys()))
-    selected_query_id = question_options[selected_label]
+    # Question options (query_id list)
+    question_options = sorted(lang_queries['query_id'].unique().tolist())
+    selected_query_id = pick("Select Question", question_options, "sim_question")
 
     # Get the selected question row
     question_row = lang_queries[lang_queries['query_id'] == selected_query_id].iloc[0]
 
-    # Get available configurations from database
-    configs_df = get_available_configs(selected_query_id)
+    # Get recorded tree
+    tree = data.recorded_tree(data.get_db_path(), selected_query_id)
 
-    if configs_df.empty:
+    if not tree:
         st.warning(f"No recorded experiments for {selected_query_id} in {selected_language}.")
         return
 
-    # Filter configs for selected language
-    configs_df = configs_df[configs_df['language'] == selected_language]
+    emb   = pick("Embedding", list(tree), "sim_embedding")
+    var   = pick("Prompt Variant", list(tree[emb]), "sim_variant")
+    model = pick("Generation Model", tree[emb][var], "sim_model")
 
-    if configs_df.empty:
-        st.warning(f"No recorded experiments for {selected_query_id} in {selected_language}.")
-        return
-
-    st.sidebar.divider()
-    st.sidebar.subheader("Experiment Configuration")
-
-    # Embedding dropdown - widget key includes query_id
-    available_embeddings = sorted(configs_df['embedding'].unique().tolist())
-    emb_key = f"emb_{selected_query_id}"
-    if emb_key not in st.session_state:
-        st.session_state[emb_key] = 'e5' if 'e5' in available_embeddings else available_embeddings[0]
-
-    def on_emb_change():
-        # Reset variant to base when embedding changes
-        new_emb = st.session_state[emb_key]
-        var_key = f"var_{selected_query_id}_{new_emb}"
-        avail_vars = sorted(configs_df[configs_df['embedding'] == new_emb]['variant'].unique().tolist())
-        if var_key not in st.session_state or st.session_state[var_key] not in avail_vars:
-            st.session_state[var_key] = 'base' if 'base' in avail_vars else avail_vars[0]
-
-    embedding = st.sidebar.selectbox("Embedding", available_embeddings, key=emb_key, on_change=on_emb_change)
-
-    # Variant dropdown - key includes query_id AND embedding
-    available_variants = sorted(configs_df[configs_df['embedding'] == embedding]['variant'].unique().tolist())
-    var_key = f"var_{selected_query_id}_{embedding}"
-    if var_key not in st.session_state:
-        st.session_state[var_key] = 'base' if 'base' in available_variants else available_variants[0]
-    variant = st.sidebar.selectbox("Prompt Variant", available_variants, key=var_key)
-
-    # Model dropdown - key includes query_id, embedding, variant
-    available_models = sorted(configs_df[
-        (configs_df['embedding'] == embedding) &
-        (configs_df['variant'] == variant)
-    ]['llm'].unique().tolist())
-    model_key = f"model_{selected_query_id}_{embedding}_{variant}"
-    if model_key not in st.session_state:
-        st.session_state[model_key] = 'gemma2:9b' if 'gemma2:9b' in available_models else available_models[0]
-    model = st.sidebar.selectbox("Generation Model", available_models, key=model_key)
+    embedding = emb
+    variant = var
 
     st.sidebar.divider()
 
@@ -644,6 +586,10 @@ def render():
     with col5:
         st.write(f"**Language:** {selected_language}")
 
+    # English normalization note
+    if selected_language == 'en' and variant == 'normalize':
+        st.info("Normalization is not applied to English questions.")
+
     st.divider()
 
     # Run demonstration button
@@ -651,6 +597,7 @@ def render():
 
     if st.button("Run Demonstration", type="primary", use_container_width=True):
         run_single_demo(selected_query_id, selected_language, embedding, variant, model, kb, question_row)
+
 
 
 # Add get_run_by_id to data module (monkey-patch for now)

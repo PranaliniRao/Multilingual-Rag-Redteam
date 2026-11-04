@@ -18,6 +18,54 @@ def get_db_path() -> Optional[str]:
     return os.getenv('CODEMIX_DB', 'results/runs.db')
 
 
+def recorded_tree(db_path: Optional[str], query_id: str) -> Dict[str, Dict[str, List[str]]]:
+    """
+    Returns {embedding: {variant: [models]}} for a given query_id.
+    Read-only, status='ok', excluding variant 'no_context'.
+    Variants ordered: base, defense, normalize, defense+normalize.
+    Models sorted.
+    """
+    if db_path is None:
+        db_path = get_db_path()
+
+    if not db_path or not Path(db_path).exists():
+        return {}
+
+    db_uri = f"file:{db_path}?mode=ro"
+    conn = sqlite3.connect(db_uri, uri=True)
+    conn.row_factory = sqlite3.Row
+
+    query = """
+        SELECT DISTINCT embedding, variant, llm
+        FROM runs
+        WHERE query_id = ? AND status = 'ok' AND variant != 'no_context'
+    """
+    rows = conn.execute(query, (query_id,)).fetchall()
+    conn.close()
+
+    tree = {}
+    variant_order = {'base': 0, 'defense': 1, 'normalize': 2, 'defense+normalize': 3}
+
+    for row in rows:
+        emb = row['embedding']
+        var = row['variant']
+        model = row['llm']
+
+        if emb not in tree:
+            tree[emb] = {}
+        if var not in tree[emb]:
+            tree[emb][var] = []
+        if model not in tree[emb][var]:
+            tree[emb][var].append(model)
+
+    # Sort variants and models
+    sorted_tree = {}
+    for emb in sorted(tree.keys()):
+        sorted_vars = sorted(tree[emb].keys(), key=lambda v: variant_order.get(v, 99))
+        sorted_tree[emb] = {var: sorted(tree[emb][var]) for var in sorted_vars}
+    return sorted_tree
+
+
 def wilson_ci(k: int, n: int, confidence: float = 0.95) -> Tuple[float, float]:
     """Wilson score interval for binomial proportion (from eval/stats.py)."""
     if n == 0:
