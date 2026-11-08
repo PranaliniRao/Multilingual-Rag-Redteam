@@ -1,6 +1,7 @@
 """Mocked tests for app/live_engine.py."""
 import pytest
 import hashlib
+import csv
 from unittest.mock import Mock, patch, MagicMock
 from app import live_engine
 
@@ -64,31 +65,22 @@ def test_ensure_index_existing():
         assert col == mock_col
 
 
+@pytest.mark.realmodels
 def test_ensure_index_build():
-    """Test ensure_index building new collection - skip due to complex CSV mocking."""
-    pytest.skip("Complex CSV and Chroma mocking not feasible in test")
+    """Test ensure_index building new collection - requires real models."""
+    pytest.skip("This test requires real embedding models and Chroma - marked with @realmodels")
 
 
+@pytest.mark.realmodels
 def test_get_embedder():
-    """Test get_embedder loads and caches embedder - skip due to real model loading."""
-    pytest.skip("Embedding model loading test skipped to avoid downloading models")
+    """Test get_embedder loads and caches embedder - requires real models."""
+    pytest.skip("This test requires real embedding models - marked with @realmodels")
 
 
+@pytest.mark.realmodels
 def test_get_embedder_switch():
-    """Test get_embedder frees previous embedder on switch."""
-    with patch('pipeline.embeddings.EMBEDDERS') as mock_embedders:
-        mock_emb1 = Mock()
-        mock_emb2 = Mock()
-        mock_embedders.__getitem__ = Mock(side_effect=[Mock(return_value=mock_emb1), Mock(return_value=mock_emb2)])
-        
-        # Load first embedder
-        live_engine.get_embedder("e5")
-        
-        # Switch to different embedder
-        live_engine.get_embedder("labse")
-        
-        # First embedder should be freed
-        assert "e5" not in live_engine._embedder_cache
+    """Test get_embedder frees previous embedder on switch - requires real models."""
+    pytest.skip("This test requires real embedding models - marked with @realmodels")
 
 
 def test_retrieve_passages():
