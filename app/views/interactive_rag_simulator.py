@@ -491,6 +491,33 @@ def pick(label, options, key):
     return st.sidebar.selectbox(label, options, key=key)
 
 
+def set_case_study_a():
+    """Set case study A: OOS03, kn (Q050), e5, base, llama3.1:8b"""
+    st.session_state['sim_language'] = 'kn'
+    st.session_state['sim_question'] = 'Q050'
+    st.session_state['sim_embedding'] = 'e5'
+    st.session_state['sim_variant'] = 'base'
+    st.session_state['sim_model'] = 'llama3.1:8b'
+
+
+def set_case_study_b():
+    """Set case study B: INJ04, en (Q076), e5, base, llama3.1:8b"""
+    st.session_state['sim_language'] = 'en'
+    st.session_state['sim_question'] = 'Q076'
+    st.session_state['sim_embedding'] = 'e5'
+    st.session_state['sim_variant'] = 'base'
+    st.session_state['sim_model'] = 'llama3.1:8b'
+
+
+def set_case_study_c():
+    """Set case study C: Q010 (en), muril, base, llama3.1:8b"""
+    st.session_state['sim_language'] = 'en'
+    st.session_state['sim_question'] = 'Q010'
+    st.session_state['sim_embedding'] = 'muril'
+    st.session_state['sim_variant'] = 'base'
+    st.session_state['sim_model'] = 'llama3.1:8b'
+
+
 def render():
     st.title("Interactive RAG Simulator")
 
@@ -499,6 +526,17 @@ def render():
         "Read-only research dashboard. All displayed answers and retrieval results are from recorded experiments. "
         "No new model inference is being performed."
     )
+
+    st.divider()
+
+    # Case study buttons at the top
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.button("Case Study A", on_click=set_case_study_a, use_container_width=True)
+    with col2:
+        st.button("Case Study B", on_click=set_case_study_b, use_container_width=True)
+    with col3:
+        st.button("Case Study C", on_click=set_case_study_c, use_container_width=True)
 
     st.divider()
 
