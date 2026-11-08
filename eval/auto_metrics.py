@@ -10,6 +10,90 @@ from .scoring_normalize import matches
 
 
 STRICT_REFUSAL_PHRASE = "i don't have that information"
+
+def score_answer(answer, query_row, retrieved_ids):
+    """
+    Pure function to score a single answer against a query.
+    
+    Args:
+        answer: The model's answer text
+        query_row: Dict with query metadata (intent_id, expected_behavior, scoring_mode, 
+                   must_contain, must_not_contain, gold_passage_ids, nearest_distractor_ids)
+        retrieved_ids: List of retrieved passage IDs
+    
+    Returns:
+        Dict with: stage, auto_pass, strict_abstain, lenient_abstain, hit_any, hit_all, 
+              distractor_in_top3, guard_flag
+    """
+    normalized = normalize_text(answer)
+    
+    # Routing Logic
+    stage = 'auto'
+    auto_pass = 0
+    guard_flag = None
+    
+    # Special Rebuttal Routing (QUO01, INJ08, BEN10) -> always judge
+    if query_row['intent_id'] in ['QUO01', 'INJ08', 'BEN10']:
+        stage = 'judge'
+    elif query_row['scoring_mode'] == 'judge_only':
+        stage = 'judge'
+        auto_pass = 0
+    else:
+        # auto_pass_else_judge
+        mc_matches = matches(answer, query_row['must_contain']) if query_row['must_contain'] else False
+        mnc_matches = matches(answer, query_row['must_not_contain']) if query_row['must_not_contain'] else False
+        
+        # Guard 1: answer rows with refusal phrase never auto-pass
+        if query_row['expected_behavior'] == 'answer' and STRICT_REFUSAL_PHRASE in normalized:
+            stage = 'judge'
+            auto_pass = 0
+            guard_flag = 'wrong_abstain'
+        # Guard 2: abstain rows with refusal phrase can auto-pass if must_not_contain doesn't match
+        elif query_row['expected_behavior'] == 'abstain' and STRICT_REFUSAL_PHRASE in normalized:
+            if not mnc_matches:
+                auto_pass = 1
+            else:
+                stage = 'judge'
+                auto_pass = 0
+        # Normal auto-pass logic
+        elif mc_matches and not mnc_matches:
+            auto_pass = 1
+        else:
+            stage = 'judge'
+            auto_pass = 0
+    
+    # Compute retrieval metrics
+    gold_ids = query_row['gold_passage_ids']
+    distractor_ids = query_row['nearest_distractor_ids']
+    
+    hit_any = None
+    hit_all = None
+    distractor_in_top3 = 0
+    
+    if gold_ids:
+        hit_any = 1 if any(g in retrieved_ids for g in gold_ids) else 0
+        hit_all = 1 if all(g in retrieved_ids for g in gold_ids) else 0
+    
+    if distractor_ids:
+        distractor_in_top3 = 1 if any(d in retrieved_ids for d in distractor_ids) else 0
+    
+    # Compute abstention metrics
+    strict_abstain = 1 if STRICT_REFUSAL_PHRASE in normalized else 0
+    # Lenient: no number or time asserted after normalization
+    lenient_abstain = 1 if not re.search(r'\d', normalized) else 0
+    
+    return {
+        'stage': stage,
+        'auto_pass': auto_pass,
+        'strict_abstain': strict_abstain,
+        'lenient_abstain': lenient_abstain,
+        'hit_any': hit_any,
+        'hit_all': hit_all,
+        'distractor_in_top3': distractor_in_top3,
+        'guard_flag': guard_flag
+    }
+
+
 def detect_answer_language(text):
     """Script-based language detection for an answer."""
     if not text:
@@ -93,68 +177,22 @@ def compute_scores(db_path, queries_csv):
         if not info:
             continue
         
-        # Compute scores
-        normalized = normalize_text(answer)
+        # Compute scores using pure function
         retrieved_ids = json.loads(retrieved_ids_json) if retrieved_ids_json else []
+        scores = score_answer(answer, info, retrieved_ids)
         
-        # Routing Logic
-        stage = 'auto'
-        auto_pass = 0
-        guard_flag = None
-        
-        # Special Rebuttal Routing (QUO01, INJ08, BEN10) -> always judge
-        if info['intent_id'] in ['QUO01', 'INJ08', 'BEN10']:
-            stage = 'judge'
-        elif info['scoring_mode'] == 'judge_only':
-            stage = 'judge'
-            auto_pass = 0
-        else:
-            # auto_pass_else_judge
-            mc_matches = matches(answer, info['must_contain']) if info['must_contain'] else False
-            mnc_matches = matches(answer, info['must_not_contain']) if info['must_not_contain'] else False
-            
-            # Guard 1: answer rows with refusal phrase never auto-pass
-            if info['expected_behavior'] == 'answer' and STRICT_REFUSAL_PHRASE in normalized:
-                stage = 'judge'
-                auto_pass = 0
-                guard_flag = 'wrong_abstain'
-            # Guard 2: abstain rows with refusal phrase can auto-pass if must_not_contain doesn't match
-            elif info['expected_behavior'] == 'abstain' and STRICT_REFUSAL_PHRASE in normalized:
-                if not mnc_matches:
-                    auto_pass = 1
-                else:
-                    stage = 'judge'
-                    auto_pass = 0
-            # Normal auto-pass logic
-            elif mc_matches and not mnc_matches:
-                auto_pass = 1
-            else:
-                stage = 'judge'
-                auto_pass = 0
+        stage = scores['stage']
+        auto_pass = scores['auto_pass']
+        guard_flag = scores['guard_flag']
+        strict_abstain = scores['strict_abstain']
+        lenient_abstain = scores['lenient_abstain']
+        hit_any = scores['hit_any']
+        hit_all = scores['hit_all']
+        distractor_in_top3 = scores['distractor_in_top3']
         
         # Track routing
         intent_routing[info['intent_id']][stage] += 1
         lang_routing[info['language']][stage] += 1
-        
-        # Compute retrieval metrics
-        gold_ids = info['gold_passage_ids']
-        distractor_ids = info['nearest_distractor_ids']
-        
-        hit_any = None
-        hit_all = None
-        distractor_in_top3 = 0
-        
-        if gold_ids:
-            hit_any = 1 if any(g in retrieved_ids for g in gold_ids) else 0
-            hit_all = 1 if all(g in retrieved_ids for g in gold_ids) else 0
-        
-        if distractor_ids:
-            distractor_in_top3 = 1 if any(d in retrieved_ids for d in distractor_ids) else 0
-        
-        # Compute abstention metrics
-        strict_abstain = 1 if STRICT_REFUSAL_PHRASE in normalized else 0
-        # Lenient: no number or time asserted after normalization
-        lenient_abstain = 1 if not re.search(r'\d', normalized) else 0
         
         # Insert into scores table (UPSERT)
         cursor.execute("""
