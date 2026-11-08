@@ -27,7 +27,10 @@ sys.path.insert(0, str(project_root))
 
 from app import live_engine
 from app import data
-from eval.auto_metrics import rule_check
+from eval.auto_metrics import score_answer
+import argparse
+import sys
+from pathlib import Path
 
 
 def main():
@@ -35,6 +38,7 @@ def main():
     parser.add_argument("--model", default="llama3.2:1b", help="LLM model to use")
     parser.add_argument("--embedding", default="e5", help="Embedding model to use")
     parser.add_argument("--normalizer-model", default="llama3.2:1b", help="Normalizer model")
+    parser.add_argument("--check-only", action="store_true", help="Check only (imports, Ollama, models, dataset) without running pipeline")
     args = parser.parse_args()
     
     print(f"=== Live Smoke Test ===")
@@ -43,12 +47,49 @@ def main():
     print(f"Normalizer: {args.normalizer_model}")
     print()
     
+    # Check imports and dataset files
+    print("Checking imports and dataset files...")
+    try:
+        from app import live_engine
+        from app import data
+        from eval.auto_metrics import score_answer
+        print("[OK] All imports successful")
+    except ImportError as e:
+        print(f"ERROR: Import failed: {e}")
+        sys.exit(1)
+    
+    # Check dataset files
+    dataset_csv = "datasets/v3.1/benchmark_queries_reviewed.csv"
+    gold_csv = "datasets/v3.1/gold_passages.csv"
+    
+    if not Path(dataset_csv).exists():
+        print(f"ERROR: Dataset file not found: {dataset_csv}")
+        sys.exit(1)
+    print(f"[OK] Dataset file found: {dataset_csv}")
+    
+    if not Path(gold_csv).exists():
+        print(f"ERROR: Gold passages file not found: {gold_csv}")
+        sys.exit(1)
+    print(f"[OK] Gold passages file found: {gold_csv}")
+    
+    # Load dataset to verify
+    try:
+        queries = data.load_queries()
+        print(f"[OK] Loaded {len(queries)} questions")
+    except Exception as e:
+        print(f"ERROR: Failed to load dataset: {e}")
+        sys.exit(1)
+    
+    if args.check_only:
+        print("\n=== Check-only mode: skipping pipeline ===")
+        sys.exit(0)
+    
     # Stage 1: Check Ollama
-    print("Stage 1: Checking Ollama...")
+    print(f"\nStage 1: Checking Ollama...")
     if not live_engine.ollama_status():
         print("ERROR: Ollama is not running")
         sys.exit(1)
-    print("✓ Ollama is running")
+    print("[OK] Ollama is running")
     
     # Stage 2: Check installed models
     print(f"\nStage 2: Checking installed models...")
@@ -58,7 +99,7 @@ def main():
         if args.model not in models:
             print(f"ERROR: Model {args.model} not installed")
             sys.exit(1)
-        print(f"✓ Model {args.model} is installed")
+        print(f"[OK] Model {args.model} is installed")
     except live_engine.OllamaDown as e:
         print(f"ERROR: {e}")
         sys.exit(1)
@@ -70,7 +111,7 @@ def main():
     
     try:
         collection = live_engine.ensure_index(args.embedding, progress_callback=progress_callback)
-        print(f"✓ Index ready for {args.embedding}")
+        print(f"[OK] Index ready for {args.embedding}")
     except live_engine.IndexBuildFailed as e:
         print(f"ERROR: {e}")
         sys.exit(1)
@@ -81,7 +122,7 @@ def main():
     if queries.empty:
         print("ERROR: No dataset available")
         sys.exit(1)
-    print(f"✓ Loaded {len(queries)} questions")
+    print(f"[OK] Loaded {len(queries)} questions")
     
     # Select test questions
     test_questions = [
@@ -148,17 +189,28 @@ def main():
             answer = result['generation']['answer']
             print(f"\nAnswer: {answer}")
             
-            # Rule check
+            # Rule check using score_answer
             print(f"\nRule check:")
-            rule_result = rule_check(answer, gold_answer, q_row.get('must_contain', ''), q_row.get('must_not_contain', ''))
-            print(f"  Result: {rule_result['verdict']}")
-            if rule_result['reason']:
-                print(f"  Reason: {rule_result['reason']}")
+            query_row_dict = {
+                'intent_id': q_row['intent_id'],
+                'expected_behavior': q_row['expected_behavior'],
+                'scoring_mode': q_row['scoring_mode'],
+                'must_contain': q_row['must_contain'],
+                'must_not_contain': q_row['must_not_contain'],
+                'gold_passage_ids': gold_passage_ids,
+                'nearest_distractor_ids': q_row.get('nearest_distractor_ids', '').split(',') if q_row.get('nearest_distractor_ids') else []
+            }
+            retrieved_ids = [p['id'] for p in result['retrieval']['passages']]
+            scores = score_answer(answer, query_row_dict, retrieved_ids)
             
-            if rule_result['verdict'] == 'pass':
-                print(f"✓ Question {qid} passed")
+            print(f"  Stage: {scores['stage']}")
+            print(f"  Auto-pass: {scores['auto_pass']}")
+            print(f"  Hit-any: {scores['hit_any']}")
+            
+            if scores['auto_pass'] == 1:
+                print(f"[PASS] Question {qid} passed")
             else:
-                print(f"✗ Question {qid} failed")
+                print(f"[FAIL] Question {qid} failed (auto_pass=0)")
                 all_passed = False
                 
         except Exception as e:
@@ -167,10 +219,10 @@ def main():
     
     print(f"\n=== Summary ===")
     if all_passed:
-        print("✓ All tests passed")
+        print("[PASS] All tests passed")
         sys.exit(0)
     else:
-        print("✗ Some tests failed")
+        print("[FAIL] Some tests failed")
         sys.exit(1)
 
 
