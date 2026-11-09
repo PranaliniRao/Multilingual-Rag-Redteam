@@ -46,10 +46,10 @@ def test_get_case_studies():
          patch('app.case_studies.select_case_study_b') as mock_b, \
          patch('app.case_studies.select_case_study_c') as mock_c:
         
-        # Functions return tuples (qid, lang)
+        # Functions return tuples (qid, lang) for A/B, (qid, lang, embedding) for C
         mock_a.return_value = ('Q001', 'en')
         mock_b.return_value = ('Q002', 'kn')
-        mock_c.return_value = ('Q003', 'en')
+        mock_c.return_value = ('Q003', 'en', 'muril')
         
         result = case_studies.get_case_studies()
         # Check that all keys are present

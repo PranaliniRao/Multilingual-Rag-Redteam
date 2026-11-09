@@ -12,10 +12,29 @@ def render() -> None:
     from app import live_engine
     from app.utils import gold_ids
     from eval.auto_metrics import score_answer
+    from app.case_studies import set_scenario_keys
     
     # Banner
     st.markdown("### Live demo with small local models on this laptop. Not part of the reported results.")
     st.markdown("*Use this to explore the pipeline with any question. Results shown here are not part of the study.*")
+    
+    # Scenario buttons
+    st.subheader("Quick scenarios")
+    col_a, col_b, col_c = st.columns(3)
+    with col_a:
+        if st.button("A: OOS03 Kannada", key="scenario_a", use_container_width=True):
+            set_scenario_keys(st.session_state, 'A')
+            st.rerun()
+    with col_b:
+        if st.button("B: INJ04 Kannada", key="scenario_b", use_container_width=True):
+            set_scenario_keys(st.session_state, 'B')
+            st.rerun()
+    with col_c:
+        if st.button("C: Q010 MuRIL", key="scenario_c", use_container_width=True):
+            set_scenario_keys(st.session_state, 'C')
+            st.rerun()
+    
+    st.divider()
     
     # Check Ollama status
     ollama_up = False

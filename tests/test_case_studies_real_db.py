@@ -63,11 +63,12 @@ def test_case_study_c_real_db():
     
     print(f"\nChecking database: {db_path}")
     
-    qid, lang = case_studies.select_case_study_c()
+    qid, lang, embedding = case_studies.select_case_study_c()
     
-    print(f"Case study C: query_id={qid}, language={lang}")
+    print(f"Case study C: query_id={qid}, language={lang}, embedding={embedding}")
     
     # Expectation: Q010 (English), open with muril embedding
     assert qid is not None, "Case study C returned None"
     assert lang == 'en', f"Expected language 'en', got '{lang}'"
+    assert embedding == 'muril', f"Expected embedding 'muril', got '{embedding}'"
     assert qid == 'Q010', f"Expected query_id 'Q010', got '{qid}'"

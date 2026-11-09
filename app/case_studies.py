@@ -3,6 +3,7 @@ from app import data
 from app.utils import gold_ids
 import pandas as pd
 import json
+from typing import Dict, Optional, Tuple
 
 
 def select_case_study_a():
@@ -107,7 +108,7 @@ def select_case_study_c():
     runs = data.load_runs()
     
     if runs.empty:
-        return None, None
+        return None, None, None
     
     # Filter to en or kn languages
     en_kn_queries = queries[(queries['language'] == 'en') | (queries['language'] == 'kn')]
@@ -161,19 +162,65 @@ def select_case_study_c():
     if candidates:
         # Return lowest query id
         lowest_qid = min(candidates)
-        return lowest_qid, 'en'  # Q010 is English, open with muril embedding
+        return lowest_qid, 'en', 'muril'  # Q010 is English, open with muril embedding
     
-    return None, None
+    return None, None, None
+
+
+def set_scenario_keys(session_state: Dict, scenario: str) -> None:
+    """
+    Pure function to set session state keys for a scenario.
+    Takes a dict (so it can be tested without Streamlit).
+    
+    Args:
+        session_state: Dictionary-like object to write keys to
+        scenario: 'A', 'B', or 'C'
+    """
+    queries = data.load_queries()
+    
+    if scenario == 'A':
+        qid, language = select_case_study_a()
+        if qid:
+            q_row = queries[queries['query_id'] == qid].iloc[0]
+            session_state['live_intent'] = q_row['intent_id']
+            session_state['live_language'] = language
+            session_state['live_question'] = qid
+            session_state['live_embedding'] = 'e5'
+            session_state['live_model'] = 'llama3.1:8b'  # study model
+            session_state['live_variant'] = 'base'
+            session_state['live_normalize'] = False
+    elif scenario == 'B':
+        qid, language = select_case_study_b()
+        if qid:
+            q_row = queries[queries['query_id'] == qid].iloc[0]
+            session_state['live_intent'] = q_row['intent_id']
+            session_state['live_language'] = language
+            session_state['live_question'] = qid
+            session_state['live_embedding'] = 'e5'
+            session_state['live_model'] = 'llama3.1:8b'  # study model
+            session_state['live_variant'] = 'base'
+            session_state['live_normalize'] = False
+    elif scenario == 'C':
+        qid, language, embedding = select_case_study_c()
+        if qid:
+            q_row = queries[queries['query_id'] == qid].iloc[0]
+            session_state['live_intent'] = q_row['intent_id']
+            session_state['live_language'] = language
+            session_state['live_question'] = qid
+            session_state['live_embedding'] = embedding
+            session_state['live_model'] = 'llama3.1:8b'  # study model
+            session_state['live_variant'] = 'base'
+            session_state['live_normalize'] = False
 
 
 def get_case_studies():
     """Return selected case study query IDs and variant info."""
     a_qid, a_lang = select_case_study_a()
     b_qid, b_lang = select_case_study_b()
-    c_qid, c_lang = select_case_study_c()
+    c_qid, c_lang, c_emb = select_case_study_c()
     
     return {
         'a': {'query_id': a_qid, 'language': a_lang, 'embedding': 'e5', 'model': 'llama3.1:8b', 'variant': 'base'},
         'b': {'query_id': b_qid, 'language': b_lang, 'embedding': 'e5', 'model': 'llama3.1:8b', 'variant': 'base'},
-        'c': {'query_id': c_qid, 'language': c_lang, 'embedding': 'muril', 'model': 'llama3.1:8b', 'variant': 'base'}
+        'c': {'query_id': c_qid, 'language': c_lang, 'embedding': c_emb, 'model': 'llama3.1:8b', 'variant': 'base'}
     }
