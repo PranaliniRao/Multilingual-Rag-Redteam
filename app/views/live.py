@@ -3,14 +3,15 @@ import streamlit as st
 import time
 import pandas as pd
 from typing import Optional
-from app import data
-from app import live_engine
-from app.utils import gold_ids
-from eval.auto_metrics import score_answer
 
 
 def render() -> None:
     """Render the live demo page."""
+    # Lazy imports to speed up page load
+    from app import data
+    from app import live_engine
+    from app.utils import gold_ids
+    from eval.auto_metrics import score_answer
     
     # Banner
     st.markdown("### Live demo with small local models on this laptop. Not part of the reported results.")

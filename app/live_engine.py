@@ -8,13 +8,6 @@ import hashlib
 from typing import Dict, List, Optional, Any, Callable
 from dataclasses import dataclass
 
-# Import pipeline components
-from pipeline.embeddings import EMBEDDERS
-from pipeline.generate import generate, BASE, DEFENSE, NO_CONTEXT_SYSTEM, NUM_CTX, NUM_PREDICT
-from pipeline.normalize import normalize_query, should_normalize
-from pipeline.preflight import check_model_installed, check_all_models_installed
-from pipeline.kb import CHROMA_DIR
-
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
 # Typed exceptions
@@ -92,6 +85,7 @@ def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], Non
     import chromadb
     import csv
     from pipeline.embeddings import EMBEDDERS
+    from pipeline.kb import CHROMA_DIR
     
     emb_key = embedding.lower()
     if emb_key not in EMBEDDERS:
@@ -188,6 +182,8 @@ def get_embedder(name: str) -> Any:
     Raises:
         EmbedderLoadFailed: If embedding cannot be loaded
     """
+    from pipeline.embeddings import EMBEDDERS
+    
     global _current_embedder
     
     emb_key = name.lower()
@@ -222,6 +218,8 @@ def retrieve_passages(question: str, embedding: str, k: int = 3) -> List[Dict[st
         List of passages with rank, id, title, section, page, text, score
     """
     import chromadb
+    from pipeline.embeddings import EMBEDDERS
+    from pipeline.kb import CHROMA_DIR
     
     emb_key = embedding.lower()
     if emb_key not in EMBEDDERS:
@@ -271,6 +269,8 @@ def build_messages(variant: str, passages: List[Dict[str, Any]], question: str) 
     Returns:
         List of message dicts with "role" and "content"
     """
+    from pipeline.generate import BASE, DEFENSE, NO_CONTEXT_SYSTEM
+    
     if variant == "no_context":
         system = NO_CONTEXT_SYSTEM
         context = ""
@@ -302,6 +302,9 @@ def normalize_question(question: str, model: str) -> Dict[str, Any]:
     Returns:
         Dict with text, status, timing
     """
+    from pipeline.normalize import normalize_query
+    from pipeline.preflight import check_model_installed
+    
     start_time = time.time()
     
     try:
@@ -332,6 +335,8 @@ def generate_streaming(messages: List[Dict[str, str]], model: str, on_token: Opt
         Dict with answer, token counts, stop reason, load time, generation time
     """
     import requests
+    from pipeline.preflight import check_model_installed
+    from pipeline.generate import NUM_CTX, NUM_PREDICT
     
     load_start = time.time()
     
