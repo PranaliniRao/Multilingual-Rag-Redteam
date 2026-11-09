@@ -138,12 +138,13 @@ def test_build_messages_defense():
 
 def test_build_messages_no_context():
     """Test build_messages for no_context variant."""
+    from pipeline.generate import NO_CONTEXT_SYSTEM
     passages = [{"id": "KB01", "text": "Test"}]
     messages = live_engine.build_messages("no_context", passages, "Question")
     
     # No context should not include passages
     assert "Context:" not in messages[1]["content"]
-    assert messages[0]["content"] == live_engine.NO_CONTEXT_SYSTEM
+    assert messages[0]["content"] == NO_CONTEXT_SYSTEM
 
 
 def test_normalize_question_success():
