@@ -152,8 +152,8 @@ def select_case_study_c():
         if not gold_ids_list:
             continue
         
-        e5_hit = 1 if any(g in e5_retrieved for g in gold_ids) else 0
-        muril_hit = 1 if any(g in muril_retrieved for g in gold_ids) else 0
+        e5_hit = 1 if any(g in e5_retrieved for g in gold_ids_list) else 0
+        muril_hit = 1 if any(g in muril_retrieved for g in gold_ids_list) else 0
         
         if e5_hit == 1 and e5_pass == 1 and muril_hit == 0 and muril_pass != 1:
             candidates.append(qid)
