@@ -233,12 +233,23 @@ def render() -> None:
             
             # Stage 2: Query processing (normalization)
             stage2_start = time.time()
+            original_question = question
             if normalize_enabled:
                 status.update(label="Query processing: Normalizing...")
                 try:
                     norm_result = live_engine.normalize_question(question, normalizer_model)
                     effective_question = norm_result["text"]
-                    st.write(f"**Normalized:** {effective_question}")
+                    st.caption("Small local normalizer; the study used a larger one. Rewrites can change the meaning.")
+                    
+                    # Show original and rewrite side by side
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        st.write("**Original:**")
+                        st.write(original_question)
+                    with col2:
+                        st.write("**Rewrite:**")
+                        st.write(effective_question)
+                    
                     if norm_result["status"] != "success":
                         st.warning(f"Normalization status: {norm_result['status']}")
                 except Exception as e:
@@ -282,13 +293,13 @@ def render() -> None:
                 gold_ids_list = gold_passage_ids_list
                 
                 # Calculate Hit@3
-                hit_at_3 = any(p['id'] in gold_ids for p in passages) if gold_ids else False
+                hit_at_3 = any(p['id'] in gold_ids_list for p in passages) if gold_ids_list else False
                 st.write(f"**Hit@3:** {'Yes' if hit_at_3 else 'No'}")
                 
                 # Display table
                 passage_data = []
                 for p in passages:
-                    is_gold = p['id'] in gold_ids if gold_ids else False
+                    is_gold = p['id'] in gold_ids_list if gold_ids_list else False
                     passage_data.append({
                         "Rank": p['rank'],
                         "ID": p['id'],
@@ -302,13 +313,36 @@ def render() -> None:
                 
                 # Expanders for passage text
                 for p in passages:
-                    is_gold = p['id'] in gold_ids if gold_ids else False
+                    is_gold = p['id'] in gold_ids_list if gold_ids_list else False
                     label = f"**Passage {p['rank']}: {p['id']} {' (GOLD)' if is_gold else ''}**"
                     with st.expander(label):
                         st.write(f"**Title:** {p['title']}")
                         st.write(f"**Section:** {p['section']}")
                         st.write(f"**Page:** {p['page']}")
                         st.write(f"**Text:** {p['text']}")
+                
+                # If normalize is enabled, also show retrieval for original question
+                if normalize_enabled and original_question != effective_question:
+                    with st.expander("**Comparison: retrieval for original question**"):
+                        st.write("Top-3 passages retrieved for the original (unnormalized) question:")
+                        try:
+                            original_passages = live_engine.retrieve_passages(original_question, selected_embedding, k=3)
+                            
+                            original_data = []
+                            for p in original_passages:
+                                is_gold = p['id'] in gold_ids_list if gold_ids_list else False
+                                original_data.append({
+                                    "Rank": p['rank'],
+                                    "ID": p['id'],
+                                    "Gold": "✓" if is_gold else "",
+                                    "Score": f"{p['score']:.3f}",
+                                    "Title": p['title'][:30],
+                                    "Section": p['section'][:20]
+                                })
+                            
+                            st.dataframe(original_data, use_container_width=True)
+                        except Exception as e:
+                            st.warning(f"Could not retrieve for original question: {e}")
             except live_engine.IndexBuildFailed as e:
                 st.error(f"Retrieval failed (index not built): {e}")
                 st.stop()
