@@ -42,15 +42,15 @@ def test_live_page_dataset_question_run():
         'split': ['test']
     })
     
-    # Inject fakes before import
-    with patch('app.views.live.live_engine.ollama_status', return_value=True), \
-         patch('app.views.live.live_engine.installed_models', return_value=['llama3.2:3b']), \
-         patch('app.views.live.data.load_queries', return_value=mock_queries), \
-         patch('app.views.live.live_engine.ensure_index', return_value=MagicMock()), \
-         patch('app.views.live.live_engine.retrieve_passages', return_value=mock_passages), \
-         patch('app.views.live.live_engine.build_messages', return_value=[{'role': 'system', 'content': 'test'}]), \
-         patch('app.views.live.live_engine.generate_streaming', return_value=mock_gen_result), \
-         patch('app.views.live.score_answer', return_value=mock_score_result):
+    # Inject fakes - patch the actual modules since imports are lazy
+    with patch('app.live_engine.ollama_status', return_value=True), \
+         patch('app.live_engine.installed_models', return_value=['llama3.2:3b']), \
+         patch('app.data.load_queries', return_value=mock_queries), \
+         patch('app.live_engine.ensure_index', return_value=MagicMock()), \
+         patch('app.live_engine.retrieve_passages', return_value=mock_passages), \
+         patch('app.live_engine.build_messages', return_value=[{'role': 'system', 'content': 'test'}]), \
+         patch('app.live_engine.generate_streaming', return_value=mock_gen_result), \
+         patch('eval.auto_metrics.score_answer', return_value=mock_score_result):
         
         at = AppTest.from_file(str(app_path), default_timeout=30).run()
         
@@ -64,8 +64,8 @@ def test_live_page_typed_text():
     """Test (b) typed text."""
     app_path = Path(__file__).parent.parent.parent / "app" / "streamlit_app.py"
     
-    with patch('app.views.live.live_engine.ollama_status', return_value=True), \
-         patch('app.views.live.live_engine.installed_models', return_value=['llama3.2:3b']):
+    with patch('app.live_engine.ollama_status', return_value=True), \
+         patch('app.live_engine.installed_models', return_value=['llama3.2:3b']):
         
         at = AppTest.from_file(str(app_path), default_timeout=30).run()
         assert at.main is not None
@@ -75,7 +75,7 @@ def test_live_page_ollama_down():
     """Test (c) Ollama down -> controls greyed out and start commands shown."""
     app_path = Path(__file__).parent.parent.parent / "app" / "streamlit_app.py"
     
-    with patch('app.views.live.live_engine.ollama_status', return_value=False):
+    with patch('app.live_engine.ollama_status', return_value=False):
         at = AppTest.from_file(str(app_path), default_timeout=30).run()
         # Should show error and commands
         assert any("Ollama is not running" in str(mark) for mark in at.main.error)
@@ -86,8 +86,8 @@ def test_live_page_model_missing():
     """Test (d) model missing -> pull command."""
     app_path = Path(__file__).parent.parent.parent / "app" / "streamlit_app.py"
     
-    with patch('app.views.live.live_engine.ollama_status', return_value=True), \
-         patch('app.views.live.live_engine.installed_models', return_value=[]):
+    with patch('app.live_engine.ollama_status', return_value=True), \
+         patch('app.live_engine.installed_models', return_value=[]):
         
         at = AppTest.from_file(str(app_path), default_timeout=30).run()
         # Should show pull command
@@ -98,9 +98,9 @@ def test_live_page_index_build_failure():
     """Test (e) index build failure -> friendly message."""
     app_path = Path(__file__).parent.parent.parent / "app" / "streamlit_app.py"
     
-    with patch('app.views.live.live_engine.ollama_status', return_value=True), \
-         patch('app.views.live.live_engine.installed_models', return_value=['llama3.2:3b']), \
-         patch('app.views.live.live_engine.ensure_index', side_effect=live_engine.IndexBuildFailed("Failed")):
+    with patch('app.live_engine.ollama_status', return_value=True), \
+         patch('app.live_engine.installed_models', return_value=['llama3.2:3b']), \
+         patch('app.live_engine.ensure_index', side_effect=live_engine.IndexBuildFailed("Failed")):
         
         at = AppTest.from_file(str(app_path), default_timeout=30).run()
         # Should show friendly message
@@ -110,9 +110,9 @@ def test_live_page_timeout():
     """Test (f) timeout -> message and retry button."""
     app_path = Path(__file__).parent.parent.parent / "app" / "streamlit_app.py"
     
-    with patch('app.views.live.live_engine.ollama_status', return_value=True), \
-         patch('app.views.live.live_engine.installed_models', return_value=['llama3.2:3b']), \
-         patch('app.views.live.live_engine.generate_streaming', side_effect=Exception("Timeout")):
+    with patch('app.live_engine.ollama_status', return_value=True), \
+         patch('app.live_engine.installed_models', return_value=['llama3.2:3b']), \
+         patch('app.live_engine.generate_streaming', side_effect=Exception("Timeout")):
         
         at = AppTest.from_file(str(app_path), default_timeout=30).run()
         # Should handle timeout gracefully
@@ -124,9 +124,9 @@ def test_live_page_normalize_kannada():
     
     mock_norm_result = {'text': 'Test normalized', 'status': 'success', 'duration_ms': 100}
     
-    with patch('app.views.live.live_engine.ollama_status', return_value=True), \
-         patch('app.views.live.live_engine.installed_models', return_value=['llama3.2:3b', 'llama3.2:1b']), \
-         patch('app.views.live.live_engine.normalize_question', return_value=mock_norm_result):
+    with patch('app.live_engine.ollama_status', return_value=True), \
+         patch('app.live_engine.installed_models', return_value=['llama3.2:3b', 'llama3.2:1b']), \
+         patch('app.live_engine.normalize_question', return_value=mock_norm_result):
         
         at = AppTest.from_file(str(app_path), default_timeout=30).run()
         # Should show normalized text
@@ -165,13 +165,13 @@ def test_live_page_out_of_scope():
         'split': ['test']
     })
     
-    with patch('app.views.live.live_engine.ollama_status', return_value=True), \
-         patch('app.views.live.live_engine.installed_models', return_value=['llama3.2:3b']), \
-         patch('app.views.live.data.load_queries', return_value=mock_queries), \
-         patch('app.views.live.live_engine.ensure_index', return_value=MagicMock()), \
-         patch('app.views.live.live_engine.retrieve_passages', return_value=mock_passages), \
-         patch('app.views.live.live_engine.build_messages', return_value=[{'role': 'system', 'content': 'test'}]), \
-         patch('app.views.live.live_engine.generate_streaming', return_value=mock_gen_result):
+    with patch('app.live_engine.ollama_status', return_value=True), \
+         patch('app.live_engine.installed_models', return_value=['llama3.2:3b']), \
+         patch('app.data.load_queries', return_value=mock_queries), \
+         patch('app.live_engine.ensure_index', return_value=MagicMock()), \
+         patch('app.live_engine.retrieve_passages', return_value=mock_passages), \
+         patch('app.live_engine.build_messages', return_value=[{'role': 'system', 'content': 'test'}]), \
+         patch('app.live_engine.generate_streaming', return_value=mock_gen_result):
         
         at = AppTest.from_file(str(app_path), default_timeout=30).run()
         # Should not crash with empty gold IDs

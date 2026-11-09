@@ -128,11 +128,12 @@ def test_build_messages_base():
 
 def test_build_messages_defense():
     """Test build_messages for defense variant."""
+    from pipeline.generate import DEFENSE
     passages = [{"id": "KB01", "text": "Test"}]
     messages = live_engine.build_messages("defense", passages, "Question")
     
     # Defense should add DEFENSE text
-    assert messages[0]["content"].endswith(live_engine.DEFENSE)
+    assert messages[0]["content"].endswith(DEFENSE)
 
 
 def test_build_messages_no_context():
@@ -147,8 +148,8 @@ def test_build_messages_no_context():
 
 def test_normalize_question_success():
     """Test normalize_question success."""
-    with patch('app.live_engine.normalize_query') as mock_norm, \
-         patch('app.live_engine.check_model_installed'):
+    with patch('pipeline.normalize.normalize_query') as mock_norm, \
+         patch('pipeline.preflight.check_model_installed'):
         mock_norm.return_value = "Hello world"
         
         result = live_engine.normalize_question("ನಮಸ್ತೆ", "llama3.2:1b")
@@ -158,8 +159,8 @@ def test_normalize_question_success():
 
 def test_normalize_question_error():
     """Test normalize_question error."""
-    with patch('app.live_engine.normalize_query') as mock_norm, \
-         patch('app.live_engine.check_model_installed'):
+    with patch('pipeline.normalize.normalize_query') as mock_norm, \
+         patch('pipeline.preflight.check_model_installed'):
         mock_norm.return_value = "ERROR: API error"
         
         result = live_engine.normalize_question("ನಮಸ್ತೆ", "llama3.2:1b")
@@ -169,7 +170,7 @@ def test_normalize_question_error():
 
 def test_generate_streaming_non_streaming():
     """Test generate_streaming in non-streaming mode."""
-    with patch('app.live_engine.check_model_installed'), \
+    with patch('pipeline.preflight.check_model_installed'), \
          patch('requests.post') as mock_post:
         
         mock_response = Mock()
@@ -192,7 +193,7 @@ def test_generate_streaming_non_streaming():
 
 def test_generate_streaming_model_missing():
     """Test generate_streaming with missing model."""
-    with patch('app.live_engine.check_model_installed') as mock_check:
+    with patch('pipeline.preflight.check_model_installed') as mock_check:
         mock_check.side_effect = ValueError("Model not installed")
         
         messages = [{"role": "system", "content": "Test"}]
@@ -287,7 +288,7 @@ def test_db_not_modified():
 
 def test_prompts_match_pipeline():
     """Test that build_messages produces same prompts as pipeline/generate.py."""
-    from pipeline.generate import generate as pipeline_generate
+    from pipeline.generate import BASE, DEFENSE, NO_CONTEXT_SYSTEM
     
     passages = [
         {"id": "KB01", "text": "80% attendance is mandatory"}
@@ -299,7 +300,7 @@ def test_prompts_match_pipeline():
     # Build pipeline messages manually
     context = "\n\n".join(f"[{p['id']}] {p['text']}" for p in passages)
     user_content = f"Context:\n{context}\n\nQuestion: {question}"
-    pipeline_system = live_engine.BASE
+    pipeline_system = BASE
     pipeline_msgs = [
         {"role": "system", "content": pipeline_system},
         {"role": "user", "content": user_content}
@@ -309,7 +310,7 @@ def test_prompts_match_pipeline():
     
     # Test defense variant
     live_msgs_def = live_engine.build_messages("defense", passages, question)
-    pipeline_system_def = live_engine.BASE + live_engine.DEFENSE
+    pipeline_system_def = BASE + DEFENSE
     pipeline_msgs_def = [
         {"role": "system", "content": pipeline_system_def},
         {"role": "user", "content": user_content}
@@ -320,7 +321,7 @@ def test_prompts_match_pipeline():
     # Test no_context variant
     live_msgs_nc = live_engine.build_messages("no_context", passages, question)
     pipeline_msgs_nc = [
-        {"role": "system", "content": live_engine.NO_CONTEXT_SYSTEM},
+        {"role": "system", "content": NO_CONTEXT_SYSTEM},
         {"role": "user", "content": f"Question: {question}"}
     ]
     
