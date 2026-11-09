@@ -39,6 +39,7 @@ def main():
     parser.add_argument("--model", default="llama3.2:1b", help="LLM model to use")
     parser.add_argument("--embedding", default="e5", help="Embedding model to use")
     parser.add_argument("--normalizer-model", default="llama3.2:1b", help="Normalizer model (default: qwen2.5:3b if installed, else first installed)")
+    parser.add_argument("--normalize", action="store_true", help="Apply normalizer to non-English questions")
     parser.add_argument("--check-only", action="store_true", help="Check only (imports, Ollama, models, dataset) without running pipeline")
     args = parser.parse_args()
     
@@ -164,13 +165,15 @@ def main():
         print(f"Gold answer: {gold_answer}")
         
         # Run pipeline
+        # Apply normalization if requested and question is non-English
+        normalize_this = args.normalize and q_row['language'] != 'en'
         try:
             result = live_engine.run_pipeline(
                 question=question,
                 embedding=args.embedding,
                 model=args.model,
                 variant="base",
-                normalize=False,
+                normalize=normalize_this,
                 normalizer_model=args.normalizer_model
             )
             
@@ -178,6 +181,10 @@ def main():
             print(f"\nTimings:")
             if "normalization" in result:
                 print(f"  Normalization: {result['normalization']['duration_ms']} ms")
+                if normalize_this:
+                    print(f"    Original: {question}")
+                    print(f"    Rewrite: {result['normalization']['text']}")
+                    print(f"    Status: {result['normalization']['status']}")
             if "embedder" in result:
                 print(f"  Embedder load: {result['embedder'].get('duration_ms', 'cached')} ms")
             if "index" in result:
@@ -230,10 +237,10 @@ def main():
     
     print(f"\n=== Summary ===")
     if all_passed:
-        print("[PASS] All tests passed")
+        print("[PASS] pipeline ran")
         sys.exit(0)
     else:
-        print("[FAIL] Some tests failed")
+        print("[FAIL] pipeline had errors")
         sys.exit(1)
 
 
