@@ -11,7 +11,20 @@ if not DB_PATH.exists():
 GOLD_PATH = 'datasets/v3.1/gold_passages.csv'
 gold_passages = data.load_gold_passages(GOLD_PATH)
 
-def test_all_questions_configs():
+# Cache runs at module level to avoid reloading in loop
+_cached_runs = None
+
+@pytest.fixture(scope="module")
+def cached_runs():
+    """Load runs once for all tests in this module."""
+    global _cached_runs
+    if _cached_runs is None:
+        _cached_runs = data.load_runs()
+    return _cached_runs
+
+
+@pytest.mark.timeout(300)  # This test validates all 205 questions, needs more time
+def test_all_questions_configs(cached_runs):
     queries = data.load_queries()
     assert not queries.empty
     # 205 unique query_ids
@@ -24,9 +37,8 @@ def test_all_questions_configs():
         assert not configs.empty, f"No configs for {qid}"
         # check each config has exactly one run
         for _, row in configs.iterrows():
-            # run by id should exist
-            run = data.load_runs()
-            run_row = run[run['run_id'] == row['run_id']]
+            # run by id should exist (use cached runs)
+            run_row = cached_runs[cached_runs['run_id'] == row['run_id']]
             assert not run_row.empty, f"Run missing for {qid} {row}"
             # retrieved ids and scores parse
             retrieved_str = run_row.iloc[0]['retrieved_ids']
