@@ -84,11 +84,12 @@ def load_queries(csv_path: str = 'datasets/v3.1/benchmark_queries_reviewed.csv')
     """
     Load queries from the v3.1 benchmark file.
     Maps split: pilot -> dev, evaluation -> test.
+    Uses dtype=str and keep_default_na=False to handle empty gold_passage_ids.
     """
     if not Path(csv_path).exists():
         return pd.DataFrame()
     
-    df = pd.read_csv(csv_path, encoding='utf-8-sig')
+    df = pd.read_csv(csv_path, encoding='utf-8-sig', dtype=str, keep_default_na=False)
     
     # Map split values
     df['split'] = df['split'].replace({'pilot': 'dev', 'evaluation': 'test'})

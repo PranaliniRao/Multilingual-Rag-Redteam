@@ -1,5 +1,6 @@
 """Case study selection logic for demo app."""
 from app import data
+from app.utils import gold_ids
 import pandas as pd
 import json
 
@@ -146,13 +147,10 @@ def select_case_study_c():
         
         # Get gold passage IDs
         query_row = queries[queries['query_id'] == qid].iloc[0]
-        gold_ids_str = query_row['gold_passage_ids']
+        gold_ids_list = gold_ids(query_row)
         
-        # Handle NaN or empty gold_passage_ids
-        if pd.isna(gold_ids_str) or not gold_ids_str:
+        if not gold_ids_list:
             continue
-        
-        gold_ids = [id.strip() for id in str(gold_ids_str).split(',') if id.strip()]
         
         e5_hit = 1 if any(g in e5_retrieved for g in gold_ids) else 0
         muril_hit = 1 if any(g in muril_retrieved for g in gold_ids) else 0

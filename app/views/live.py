@@ -5,6 +5,7 @@ import pandas as pd
 from typing import Optional
 from app import data
 from app import live_engine
+from app.utils import gold_ids
 from eval.auto_metrics import score_answer
 
 
@@ -155,7 +156,9 @@ def render() -> None:
     
     if normalize_enabled:
         normalizer_idx = 0
-        if "qwen2.5:7b" in models_available:
+        if "qwen2.5:3b" in models_available:
+            normalizer_idx = models_available.index("qwen2.5:3b")
+        elif "qwen2.5:7b" in models_available:
             normalizer_idx = models_available.index("qwen2.5:7b")
         elif "llama3.2:1b" in models_available:
             normalizer_idx = models_available.index("llama3.2:1b")
@@ -165,9 +168,9 @@ def render() -> None:
             options=models_available,
             index=normalizer_idx,
             key="live_normalizer_model",
-            help="Model for normalization. The study used qwen2.5:7b."
+            help="Model for normalization. The study used a Qwen model."
         )
-        st.caption("The study used qwen2.5:7b for normalization.")
+        st.caption("The study used a Qwen model for normalization.")
     else:
         normalizer_model = None
     
@@ -187,9 +190,7 @@ def render() -> None:
             question = query_row['query']
             qid = selected_qid
             language = selected_language
-            gold_passage_ids = query_row.get('gold_passage_ids', '')
-            if pd.isna(gold_passage_ids):
-                gold_passage_ids = ''
+            gold_passage_ids_list = gold_ids(query_row)
         else:
             question = custom_text
             qid = None
@@ -256,10 +257,8 @@ def render() -> None:
                 # Display retrieval results
                 st.write("**Retrieved passages (top 3):**")
                 
-                # Parse gold passage IDs
-                gold_ids = []
-                if gold_passage_ids:
-                    gold_ids = [id.strip() for id in str(gold_passage_ids).split(',') if id.strip()]
+                # Parse gold passage IDs (already a list from gold_ids)
+                gold_ids_list = gold_passage_ids_list
                 
                 # Calculate Hit@3
                 hit_at_3 = any(p['id'] in gold_ids for p in passages) if gold_ids else False

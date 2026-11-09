@@ -145,6 +145,11 @@ def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], Non
             reader = csv.DictReader(f)
             rows = list(reader)
         
+        # Ensure gold_passage_ids is string, not NaN
+        for row in rows:
+            if 'gold_passage_ids' not in row or pd.isna(row.get('gold_passage_ids')):
+                row['gold_passage_ids'] = ''
+        
         emb = EMBEDDERS[emb_key]()
         texts = [r["text"] for r in rows]
         metadatas = [
@@ -443,18 +448,22 @@ def run_pipeline(
         effective_question = question
     
     # Stage 3: Load embedder (before ensure_index since retrieve uses it)
+    embedder_start = time.time()
     try:
         embedder = get_embedder(embedding)
-        results["embedder"] = {"status": "loaded", "embedding": embedding}
+        embedder_time_ms = int((time.time() - embedder_start) * 1000)
+        results["embedder"] = {"status": "loaded", "embedding": embedding, "duration_ms": embedder_time_ms}
         if on_stage:
             on_stage("embedder", results["embedder"])
     except Exception as e:
         raise EmbedderLoadFailed(f"Failed to load embedder: {e}")
     
     # Stage 4: Ensure index
+    index_start = time.time()
     try:
         collection = ensure_index(embedding)
-        results["index"] = {"status": "ready", "embedding": embedding}
+        index_time_ms = int((time.time() - index_start) * 1000)
+        results["index"] = {"status": "ready", "embedding": embedding, "duration_ms": index_time_ms}
         if on_stage:
             on_stage("index", results["index"])
     except Exception as e:
@@ -469,8 +478,10 @@ def run_pipeline(
         on_stage("retrieval", results["retrieval"])
     
     # Stage 6: Build messages
+    msg_start = time.time()
     messages = build_messages(variant, passages, effective_question)
-    results["messages"] = {"variant": variant, "message_count": len(messages)}
+    msg_time_ms = int((time.time() - msg_start) * 1000)
+    results["messages"] = {"variant": variant, "message_count": len(messages), "duration_ms": msg_time_ms}
     if on_stage:
         on_stage("messages", results["messages"])
     
