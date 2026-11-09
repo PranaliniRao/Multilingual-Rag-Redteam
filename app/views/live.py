@@ -178,6 +178,26 @@ def render() -> None:
     # Run button
     st.divider()
     
+    # Warm up button
+    if st.button("Warm up", key="live_warmup_button"):
+        with st.spinner("Warming up embedder and model..."):
+            try:
+                # Warm up embedder
+                embedder_start = time.time()
+                live_engine.get_embedder(selected_embedding)
+                embedder_time = time.time() - embedder_start
+                st.success(f"Embedder loaded in {embedder_time:.1f}s")
+                
+                # Warm up model (just check it's installed)
+                model_start = time.time()
+                live_engine.check_model_installed(selected_model)
+                model_time = time.time() - model_start
+                st.success(f"Model check passed in {model_time:.1f}s")
+            except Exception as e:
+                st.error(f"Warm up failed: {e}")
+    
+    st.caption("First question loads the embedder (about 20 s)")
+    
     if st.button("Run live", key="live_run_button", type="primary"):
         # Double-click guard
         if "live_last_run_time" in st.session_state and time.time() - st.session_state["live_last_run_time"] < 2:

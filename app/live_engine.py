@@ -57,7 +57,13 @@ def installed_models() -> List[str]:
         models = response.json().get("models", [])
         return [m["name"] for m in models]
     except Exception as e:
-        raise OllamaDown(f"Cannot connect to Ollama at {OLLAMA_URL}. Error: {e}")
+        return []
+
+
+def check_model_installed(model: str) -> None:
+    """Check if a model is installed; raise ValueError if not."""
+    from pipeline.preflight import check_model_installed as pipeline_check
+    pipeline_check(model)
 
 
 def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], None]] = None) -> Any:
@@ -354,6 +360,7 @@ def generate_streaming(messages: List[Dict[str, str]], model: str, on_token: Opt
         response = requests.post(f"{OLLAMA_URL}/api/chat", json={
             "model": model, "stream": True,
             "options": {"temperature": 0, "seed": 42, "num_ctx": NUM_CTX, "num_predict": NUM_PREDICT},
+            "keep_alive": "30m",
             "messages": messages
         }, timeout=300, stream=True)
         response.raise_for_status()
@@ -384,6 +391,7 @@ def generate_streaming(messages: List[Dict[str, str]], model: str, on_token: Opt
         r = requests.post(f"{OLLAMA_URL}/api/chat", json={
             "model": model, "stream": False,
             "options": {"temperature": 0, "seed": 42, "num_ctx": NUM_CTX, "num_predict": NUM_PREDICT},
+            "keep_alive": "30m",
             "messages": messages
         }, timeout=300)
         r.raise_for_status()

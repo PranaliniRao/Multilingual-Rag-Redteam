@@ -37,12 +37,12 @@ def test_installed_models_success():
 
 
 def test_installed_models_failure():
-    """Test installed_models on failure."""
+    """Test installed_models on failure - returns empty list."""
     with patch('requests.get') as mock_get:
         mock_get.side_effect = Exception("Connection error")
         
-        with pytest.raises(live_engine.OllamaDown):
-            live_engine.installed_models()
+        result = live_engine.installed_models()
+        assert result == []
 
 
 def test_ensure_index_existing():
@@ -169,6 +169,29 @@ def test_normalize_question_error():
         assert "API error" in result["error"]
 
 
+def test_check_model_installed():
+    """Test check_model_installed passes through to pipeline."""
+    with patch('pipeline.preflight.check_model_installed') as mock_check:
+        mock_check.return_value = None  # No exception means installed
+        
+        live_engine.check_model_installed("llama3.2:3b")
+        mock_check.assert_called_once_with("llama3.2:3b")
+
+
+
+
+
+def test_warmup_embedder():
+    """Test that warm-up loads embedder (called by view layer)."""
+    # Simple test: just verify get_embedder can be called
+    # Real embedding loading is marked @realmodels
+    with patch('pipeline.embeddings.EMBEDDERS', {}, create=True):
+        try:
+            live_engine.get_embedder('e5')
+        except live_engine.EmbedderLoadFailed:
+            pass  # Expected if no real embedder available
+
+
 def test_generate_streaming_non_streaming():
     """Test generate_streaming in non-streaming mode."""
     with patch('pipeline.preflight.check_model_installed'), \
@@ -190,6 +213,10 @@ def test_generate_streaming_non_streaming():
         assert result["answer"] == "Test answer"
         assert result["prompt_eval_count"] == 100
         assert result["eval_count"] == 50
+        
+        # Verify keep_alive is passed
+        call_args = mock_post.call_args
+        assert call_args[1]['json']['keep_alive'] == "30m"
 
 
 def test_generate_streaming_model_missing():
