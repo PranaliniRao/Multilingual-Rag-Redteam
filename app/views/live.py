@@ -2,7 +2,7 @@
 import streamlit as st
 import time
 import pandas as pd
-from typing import Optional
+from typing import Optional, Dict
 
 
 def render() -> None:
