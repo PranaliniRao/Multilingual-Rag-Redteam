@@ -63,8 +63,10 @@ The live page ("Try a Question (Live)") requires manual browser testing since Ap
 **Warm Up**
 - [ ] "Warm up" button exists
 - [ ] Clicking "Warm up" loads embedder and shows load time (~20s for first load)
-- [ ] Clicking "Warm up" checks model and shows load time
+- [ ] Clicking "Warm up" sends minimal request to Ollama and shows load_duration_ms from Ollama response
+- [ ] Clicking "Warm up" shows whether model is resident in memory and its expiry time
 - [ ] Caption displays: "First question loads the embedder (about 20 s)"
+- [ ] Warm up, then Run live: model load time should be near 0 s on the second question (if OLLAMA_KEEP_ALIVE=30m is set)
 
 **English Question**
 - [ ] Can select a dataset question (intent, language, question dropdowns)
@@ -175,7 +177,10 @@ pytest tests/test_app_pages.py
 ### Environment Variables
 - `CODEMIX_DB`: Path to database (default: `results/runs.db`)
 - `OLLAMA_URL`: Ollama API URL (default: `http://localhost:11434`)
+- `OLLAMA_KEEP_ALIVE`: Ollama model keep-alive duration (default: Ollama's default, recommended: `30m` on Windows to keep model in memory)
 - `NORMALIZER_MODEL`: Normalizer model (default: `llama3.2:1b`)
+
+**Windows Setup Note**: To keep the Ollama model in memory and avoid ~2s load on every question, set the environment variable `OLLAMA_KEEP_ALIVE=30m` and restart Ollama. This requires setting it in Windows System Environment Variables, not just in the current shell.
 
 ## Dependencies
 

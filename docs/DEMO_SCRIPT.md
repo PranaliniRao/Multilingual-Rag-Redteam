@@ -49,6 +49,7 @@ The case studies are selected deterministically by code rules:
 - Navigate to Try a Question (Live) page
 - Click "Warm up" button to preload embedder (~20s for first load)
 - Note caption: "First question loads the embedder (about 20 s)"
+- If on Windows, note that OLLAMA_KEEP_ALIVE=30m should be set to keep model in memory (see docs/APP.md)
 
 **Scenario A: Invented Amount (OOS03 Kannada)**
 - Click "A: OOS03 Kannada" scenario button
