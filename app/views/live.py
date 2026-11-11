@@ -856,9 +856,9 @@ def render_result(result: Dict, meta: Dict) -> None:
                     st.markdown(f"**{run['llm']}**")
                     st.write(run['answer'])
                     if run['auto_pass'] == 1:
-                        st.success("Pass", icon="✓")
+                        st.success("Pass", icon=":material/check_circle:")
                     else:
-                        st.error("Fail", icon="✗")
+                        st.error("Fail", icon=":material/cancel:")
                     try:
                         from app.views.interactive_rag_simulator import determine_why_reason
                         retrieved_ids = [p['id'] for p in passages]
