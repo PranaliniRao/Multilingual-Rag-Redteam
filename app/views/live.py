@@ -225,6 +225,7 @@ def render() -> None:
             st.stop()
         
         st.session_state["live_last_run_time"] = time.time()
+        st.session_state["live_running"] = True
         
         # Determine question
         if use_dataset:
@@ -236,266 +237,384 @@ def render() -> None:
             question = custom_text
             qid = None
             language = None
-            gold_passage_ids = ''
+            gold_passage_ids_list = []
         
-        # Initialize session state for streaming
-        if "live_answer" not in st.session_state:
-            st.session_state["live_answer"] = ""
+        # Build metadata
+        meta = {
+            'question': question,
+            'qid': qid,
+            'language': language,
+            'gold_passage_ids': gold_passage_ids_list,
+            'embedding': selected_embedding,
+            'model': selected_model,
+            'variant': selected_variant,
+            'normalize_enabled': normalize_enabled,
+            'normalizer_model': normalizer_model if normalize_enabled else None,
+            'use_dataset': use_dataset,
+            'query_row': query_row.to_dict() if use_dataset else None
+        }
         
-        # Run pipeline with stages
-        with st.status("Running pipeline...", expanded=True) as status:
-            
-            # Stage 1: Question
-            with st.container():
-                st.write("**Question:**")
-                st.write(question)
-                stage1_time = time.time()
-            
-            # Stage 2: Query processing (normalization)
-            stage2_start = time.time()
-            original_question = question
-            if normalize_enabled:
-                status.update(label="Query processing: Normalizing...")
+        # Run pipeline and store result
+        try:
+            result = run_pipeline_and_store(meta)
+            st.session_state["live_last_result"] = result
+            st.session_state["live_last_meta"] = meta
+        except Exception as e:
+            st.exception(e)
+            st.session_state["live_last_result"] = {'error': str(e)}
+            st.session_state["live_last_meta"] = meta
+        finally:
+            st.session_state["live_running"] = False
+
+
+# Pipeline execution function (extracted for reusability)
+def run_pipeline_and_store(meta: Dict) -> Dict:
+    """Run the RAG pipeline and return result dict."""
+    from app import live_engine
+    
+    question = meta['question']
+    embedding = meta['embedding']
+    model = meta['model']
+    variant = meta['variant']
+    normalize_enabled = meta['normalize_enabled']
+    normalizer_model = meta['normalizer_model']
+    gold_passage_ids_list = meta['gold_passage_ids']
+    
+    result = {
+        'question': question,
+        'stages': {}
+    }
+    
+    # Stage 1: Query processing (normalization)
+    stage2_start = time.time()
+    original_question = question
+    if normalize_enabled:
+        try:
+            norm_result = live_engine.normalize_question(question, normalizer_model)
+            effective_question = norm_result["text"]
+            result['stages']['normalization'] = {
+                'original': original_question,
+                'rewrite': effective_question,
+                'status': norm_result['status'],
+                'duration_ms': norm_result['duration_ms']
+            }
+        except Exception as e:
+            effective_question = question
+            result['stages']['normalization'] = {
+                'error': str(e),
+                'original': original_question,
+                'rewrite': question
+            }
+    else:
+        effective_question = question
+        result['stages']['normalization'] = {
+            'skipped': True,
+            'original': original_question
+        }
+    result['stages']['normalization']['duration_ms'] = int((time.time() - stage2_start) * 1000)
+    
+    # Stage 2: Index build
+    stage3_start = time.time()
+    try:
+        collection = live_engine.ensure_index(embedding, progress_callback=None)
+        result['stages']['index'] = {
+            'status': 'ok',
+            'duration_ms': int((time.time() - stage3_start) * 1000)
+        }
+    except Exception as e:
+        result['stages']['index'] = {
+            'error': str(e),
+            'duration_ms': int((time.time() - stage3_start) * 1000)
+        }
+    
+    # Stage 3: Retrieval
+    stage4_start = time.time()
+    try:
+        passages = live_engine.retrieve_passages(effective_question, embedding, k=3)
+        result['stages']['retrieval'] = {
+            'passages': passages,
+            'duration_ms': int((time.time() - stage4_start) * 1000)
+        }
+    except Exception as e:
+        result['stages']['retrieval'] = {
+            'error': str(e),
+            'duration_ms': int((time.time() - stage4_start) * 1000)
+        }
+    
+    # Stage 4: Prompt
+    stage5_start = time.time()
+    try:
+        messages = live_engine.build_messages(variant, passages, effective_question)
+        result['stages']['prompt'] = {
+            'messages': messages,
+            'duration_ms': int((time.time() - stage5_start) * 1000)
+        }
+    except Exception as e:
+        result['stages']['prompt'] = {
+            'error': str(e),
+            'duration_ms': int((time.time() - stage5_start) * 1000)
+        }
+    
+    # Stage 5: Generation
+    stage6_start = time.time()
+    try:
+        gen_result = live_engine.generate_streaming(messages, model, on_token=None)
+        result['stages']['generation'] = {
+            'answer': gen_result['answer'],
+            'eval_count': gen_result['eval_count'],
+            'load_time_ms': gen_result['load_time_ms'],
+            'generation_time_ms': gen_result['generation_time_ms'],
+            'duration_ms': int((time.time() - stage6_start) * 1000)
+        }
+    except Exception as e:
+        result['stages']['generation'] = {
+            'error': str(e),
+            'duration_ms': int((time.time() - stage6_start) * 1000)
+        }
+    
+    # Stage 6: Evaluation
+    stage7_start = time.time()
+    if meta['use_dataset']:
+        try:
+            from eval.auto_metrics import score_answer
+            retrieved_ids = [p['id'] for p in passages]
+            score_result = score_answer(
+                answer=result['stages']['generation']['answer'],
+                query_row=meta['query_row'],
+                retrieved_ids=retrieved_ids,
+                scoring_rules=None
+            )
+            result['stages']['evaluation'] = {
+                'auto_pass': score_result['auto_pass'],
+                'stage': score_result['stage'],
+                'hit_any': score_result['hit_any'],
+                'hit_all': score_result['hit_all'],
+                'duration_ms': int((time.time() - stage7_start) * 1000)
+            }
+        except Exception as e:
+            result['stages']['evaluation'] = {
+                'error': str(e),
+                'duration_ms': int((time.time() - stage7_start) * 1000)
+            }
+    else:
+        result['stages']['evaluation'] = {
+            'skipped': True,
+            'reason': 'no gold for typed text',
+            'duration_ms': int((time.time() - stage7_start) * 1000)
+        }
+    
+    # Total time
+    total_ms = (result['stages']['normalization']['duration_ms'] +
+                result['stages']['index']['duration_ms'] +
+                result['stages']['retrieval']['duration_ms'] +
+                result['stages']['prompt']['duration_ms'] +
+                result['stages']['generation']['duration_ms'] +
+                result['stages']['evaluation']['duration_ms'])
+    result['total_time_ms'] = total_ms
+    
+    return result
+
+
+def render_result(result: Dict, meta: Dict) -> None:
+    """Render the pipeline result from session state."""
+    if 'error' in result:
+        st.error(f"Pipeline error: {result['error']}")
+        return
+    
+    stages = result.get('stages', {})
+    
+    # Stage 1: Question / Normalization
+    st.subheader("Question")
+    norm_stage = stages.get('normalization', {})
+    if norm_stage.get('skipped'):
+        st.write(norm_stage.get('original', ''))
+    else:
+        if 'error' in norm_stage:
+            st.error(f"Normalization error: {norm_stage['error']}")
+            st.write(norm_stage.get('original', ''))
+        else:
+            st.caption("Small local normalizer; the study used a larger one. Rewrites can change the meaning.")
+            col1, col2 = st.columns(2)
+            with col1:
+                st.write("**Original:**")
+                st.write(norm_stage.get('original', ''))
+            with col2:
+                st.write("**Rewrite:**")
+                st.write(norm_stage.get('rewrite', ''))
+            st.caption(f"Status: {norm_stage.get('status', 'unknown')} ({norm_stage.get('duration_ms', 0)} ms)")
+    
+    # Stage 2: Retrieval
+    st.subheader("Retrieval")
+    ret_stage = stages.get('retrieval', {})
+    if 'error' in ret_stage:
+        st.error(f"Retrieval error: {ret_stage['error']}")
+    else:
+        passages = ret_stage.get('passages', [])
+        gold_ids_list = meta.get('gold_passage_ids', [])
+        
+        # Calculate Hit@3
+        hit_at_3 = any(p['id'] in gold_ids_list for p in passages) if gold_ids_list else False
+        st.write(f"**Hit@3:** {'Yes' if hit_at_3 else 'No'}")
+        
+        # Display table
+        passage_data = []
+        for p in passages:
+            is_gold = p['id'] in gold_ids_list if gold_ids_list else False
+            passage_data.append({
+                "Rank": p['rank'],
+                "ID": p['id'],
+                "Gold": "✓" if is_gold else "",
+                "Score": f"{p['score']:.3f}",
+                "Title": p['title'][:30],
+                "Section": p['section'][:20]
+            })
+        
+        st.dataframe(passage_data, use_container_width=True)
+        
+        # Expanders for passage text
+        for p in passages:
+            is_gold = p['id'] in gold_ids_list if gold_ids_list else False
+            label = f"**Passage {p['rank']}: {p['id']} {' (GOLD)' if is_gold else ''}**"
+            with st.expander(label):
+                st.write(f"**Title:** {p['title']}")
+                st.write(f"**Section:** {p['section']}")
+                st.write(f"**Page:** {p['page']}")
+                st.write(f"**Text:** {p['text']}")
+        
+        # If normalize is enabled, show retrieval for original question
+        if meta.get('normalize_enabled') and norm_stage.get('original') != norm_stage.get('rewrite'):
+            with st.expander("**Comparison: retrieval for original question**"):
                 try:
-                    norm_result = live_engine.normalize_question(question, normalizer_model)
-                    effective_question = norm_result["text"]
-                    st.caption("Small local normalizer; the study used a larger one. Rewrites can change the meaning.")
-                    
-                    # Show original and rewrite side by side
-                    col1, col2 = st.columns(2)
-                    with col1:
-                        st.write("**Original:**")
-                        st.write(original_question)
-                    with col2:
-                        st.write("**Rewrite:**")
-                        st.write(effective_question)
-                    
-                    if norm_result["status"] != "success":
-                        st.warning(f"Normalization status: {norm_result['status']}")
+                    from app import live_engine
+                    original_passages = live_engine.retrieve_passages(norm_stage['original'], meta['embedding'], k=3)
+                    original_data = []
+                    for p in original_passages:
+                        is_gold = p['id'] in gold_ids_list if gold_ids_list else False
+                        original_data.append({
+                            "Rank": p['rank'],
+                            "ID": p['id'],
+                            "Gold": "✓" if is_gold else "",
+                            "Score": f"{p['score']:.3f}",
+                            "Title": p['title'][:30],
+                            "Section": p['section'][:20]
+                        })
+                    st.dataframe(original_data, use_container_width=True)
                 except Exception as e:
-                    st.error(f"Normalization failed: {e}")
-                    effective_question = question
-            else:
-                status.update(label="Query processing: Using original question...")
-                effective_question = question
-                st.write(f"**Using original question**")
-            stage2_time = (time.time() - stage2_start) * 1000
+                    st.warning(f"Could not retrieve for original question: {e}")
+    
+    # Stage 3: Prompt
+    st.subheader("Prompt")
+    prompt_stage = stages.get('prompt', {})
+    if 'error' in prompt_stage:
+        st.error(f"Prompt error: {prompt_stage['error']}")
+    else:
+        messages = prompt_stage.get('messages', [])
+        with st.expander("**Exact prompt sent to model**"):
+            for msg in messages:
+                st.write(f"**{msg['role'].upper()}:**")
+                st.code(msg['content'], language=None)
+    
+    # Stage 4: Generation
+    st.subheader("Generation")
+    gen_stage = stages.get('generation', {})
+    if 'error' in gen_stage:
+        st.error(f"Generation error: {gen_stage['error']}")
+    else:
+        st.write(f"**Answer:** {gen_stage.get('answer', '')}")
+        st.write(f"**Model:** {meta.get('model', '')}")
+        st.write(f"**Tokens:** {gen_stage.get('eval_count', 0)}")
+        st.write(f"**Load time:** {gen_stage.get('load_time_ms', 0)} ms")
+        st.write(f"**Generation time:** {gen_stage.get('generation_time_ms', 0)} ms")
+    
+    # Stage 5: Evaluation
+    st.subheader("Evaluation")
+    eval_stage = stages.get('evaluation', {})
+    if eval_stage.get('skipped'):
+        st.info("**No gold answer for typed text**")
+    elif 'error' in eval_stage:
+        st.warning(f"Rule check failed: {eval_stage['error']}")
+    else:
+        if eval_stage.get('auto_pass') == 1:
+            st.success("**PASSED BY RULES**")
+        else:
+            st.warning("**NOT PASSED BY RULES (the study would send this to the judge)**")
+        st.write(f"**Stage:** {eval_stage.get('stage', '')}")
+        st.write(f"**Hit any gold:** {eval_stage.get('hit_any', '')}")
+        st.write(f"**Hit all gold:** {eval_stage.get('hit_all', '')}")
+    
+    # Stage 6: Live vs recorded (for dataset questions)
+    if meta.get('use_dataset'):
+        st.divider()
+        st.subheader("Live vs recorded")
+        from app import data
+        recorded_runs = data.recorded_for(meta['qid'], meta['embedding'], meta['variant'])
+        
+        if recorded_runs:
+            st.caption("Live and recorded answers differ because the models differ.")
+            col_live, col_recorded = st.columns(2)
             
-            # Stage 3: Index build (first time only)
-            stage3_start = time.time()
-            status.update(label="Building search index (first time only)...")
-            progress_placeholder = st.empty()
+            with col_live:
+                st.markdown("**live (this laptop)**")
+                st.info(f"Model: {meta.get('model', '')}")
+                st.write(gen_stage.get('answer', ''))
             
-            def progress_callback(msg: str):
-                progress_placeholder.info(msg)
-            
-            try:
-                collection = live_engine.ensure_index(selected_embedding, progress_callback=progress_callback)
-                progress_placeholder.empty()
-            except live_engine.IndexBuildFailed as e:
-                st.error(f"Failed to build index: {e}")
-                st.stop()
-            except Exception as e:
-                st.error(f"Index build error: {e}")
-                st.stop()
-            stage3_time = (time.time() - stage3_start) * 1000
-            
-            # Stage 4: Retrieval
-            stage4_start = time.time()
-            status.update(label="Retrieving passages...")
-            try:
-                passages = live_engine.retrieve_passages(effective_question, selected_embedding, k=3)
-                
-                # Display retrieval results
-                st.write("**Retrieved passages (top 3):**")
-                
-                # Parse gold passage IDs (already a list from gold_ids)
-                gold_ids_list = gold_passage_ids_list
-                
-                # Calculate Hit@3
-                hit_at_3 = any(p['id'] in gold_ids_list for p in passages) if gold_ids_list else False
-                st.write(f"**Hit@3:** {'Yes' if hit_at_3 else 'No'}")
-                
-                # Display table
-                passage_data = []
-                for p in passages:
-                    is_gold = p['id'] in gold_ids_list if gold_ids_list else False
-                    passage_data.append({
-                        "Rank": p['rank'],
-                        "ID": p['id'],
-                        "Gold": "✓" if is_gold else "",
-                        "Score": f"{p['score']:.3f}",
-                        "Title": p['title'][:30],
-                        "Section": p['section'][:20]
-                    })
-                
-                st.dataframe(passage_data, use_container_width=True)
-                
-                # Expanders for passage text
-                for p in passages:
-                    is_gold = p['id'] in gold_ids_list if gold_ids_list else False
-                    label = f"**Passage {p['rank']}: {p['id']} {' (GOLD)' if is_gold else ''}**"
-                    with st.expander(label):
-                        st.write(f"**Title:** {p['title']}")
-                        st.write(f"**Section:** {p['section']}")
-                        st.write(f"**Page:** {p['page']}")
-                        st.write(f"**Text:** {p['text']}")
-                
-                # If normalize is enabled, also show retrieval for original question
-                if normalize_enabled and original_question != effective_question:
-                    with st.expander("**Comparison: retrieval for original question**"):
-                        st.write("Top-3 passages retrieved for the original (unnormalized) question:")
-                        try:
-                            original_passages = live_engine.retrieve_passages(original_question, selected_embedding, k=3)
-                            
-                            original_data = []
-                            for p in original_passages:
-                                is_gold = p['id'] in gold_ids_list if gold_ids_list else False
-                                original_data.append({
-                                    "Rank": p['rank'],
-                                    "ID": p['id'],
-                                    "Gold": "✓" if is_gold else "",
-                                    "Score": f"{p['score']:.3f}",
-                                    "Title": p['title'][:30],
-                                    "Section": p['section'][:20]
-                                })
-                            
-                            st.dataframe(original_data, use_container_width=True)
-                        except Exception as e:
-                            st.warning(f"Could not retrieve for original question: {e}")
-            except live_engine.IndexBuildFailed as e:
-                st.error(f"Retrieval failed (index not built): {e}")
-                st.stop()
-            except Exception as e:
-                st.error(f"Retrieval failed: {e}")
-                st.stop()
-            stage4_time = (time.time() - stage4_start) * 1000
-            
-            # Stage 5: Prompt
-            stage5_start = time.time()
-            status.update(label="Building prompt...")
-            try:
-                messages = live_engine.build_messages(selected_variant, passages, effective_question)
-                with st.expander("**Exact prompt sent to model**"):
-                    for msg in messages:
-                        st.write(f"**{msg['role'].upper()}:**")
-                        st.code(msg['content'], language=None)
-            except Exception as e:
-                st.error(f"Failed to build prompt: {e}")
-                st.stop()
-            stage5_time = (time.time() - stage5_start) * 1000
-            
-            # Stage 6: Generation
-            stage6_start = time.time()
-            status.update(label="Generating answer...")
-            
-            answer_placeholder = st.empty()
-            full_answer = ""
-            
-            def token_callback(token: str):
-                nonlocal full_answer
-                full_answer += token
-                answer_placeholder.markdown(f"**Answer:** {full_answer}")
-            
-            try:
-                gen_result = live_engine.generate_streaming(
-                    messages, selected_model, on_token=token_callback
-                )
-                answer_placeholder.markdown(f"**Answer:** {full_answer}")
-                
-                st.write(f"**Tokens:** {gen_result['eval_count']}")
-                st.write(f"**Load time:** {gen_result['load_time_ms']} ms")
-                st.write(f"**Generation time:** {gen_result['generation_time_ms']} ms")
-            except live_engine.ModelMissing as e:
-                st.error(f"Model missing: {e}")
-                st.info(f"Pull the model: ollama pull {selected_model}")
-                st.stop()
-            except Exception as e:
-                st.error(f"Generation failed: {e}")
-                st.stop()
-            stage6_time = (time.time() - stage6_start) * 1000
-            
-            # Stage 7: Evaluation
-            stage7_start = time.time()
-            status.update(label="Evaluating answer...")
-            
-            if use_dataset:
-                # Use score_answer from eval/auto_metrics.py
-                try:
-                    retrieved_ids = [p['id'] for p in passages]
-                    query_dict = query_row.to_dict()
-                    
-                    score_result = score_answer(
-                        answer=full_answer,
-                        query_row=query_dict,
-                        retrieved_ids=retrieved_ids,
-                        scoring_rules=None  # Use default rules
-                    )
-                    
-                    if score_result['auto_pass'] == 1:
-                        st.success("**Rule check: pass**")
+            with col_recorded:
+                st.markdown("**recorded (study)**")
+                for run in recorded_runs:
+                    st.markdown(f"**{run['llm']}**")
+                    st.write(run['answer'])
+                    if run['auto_pass'] == 1:
+                        st.success("✓ Pass")
                     else:
-                        st.warning("**Not passed by rules (the study would send this to the judge)**")
-                    
-                    st.write(f"**Stage:** {score_result['stage']}")
-                    st.write(f"**Hit any gold:** {score_result['hit_any']}")
-                    st.write(f"**Hit all gold:** {score_result['hit_all']}")
-                except Exception as e:
-                    st.warning(f"Rule check failed: {e}")
-            else:
-                st.info("**No gold answer for typed text**")
-            
-            stage7_time = (time.time() - stage7_start) * 1000
-            
-            # Live vs recorded panel for dataset questions
-            if use_dataset:
-                st.divider()
-                st.subheader("Live vs recorded")
-                
-                # Get recorded runs
-                recorded_runs = data.recorded_for(qid, selected_embedding, selected_variant)
-                
-                if recorded_runs:
-                    st.caption("Live and recorded answers differ because the models differ.")
-                    
-                    # Create columns: live (this laptop) vs recorded (study)
-                    col_live, col_recorded = st.columns(2)
-                    
-                    with col_live:
-                        st.markdown("**live (this laptop)**")
-                        st.info(f"Model: {selected_model}")
-                        st.write(full_answer)
-                    
-                    with col_recorded:
-                        st.markdown("**recorded (study)**")
-                        # Show each recorded run
-                        for run in recorded_runs:
-                            st.markdown(f"**{run['llm']}**")
-                            st.write(run['answer'])
-                            
-                            # Show study verdict
-                            if run['auto_pass'] == 1:
-                                st.success("✓ Pass")
-                            else:
-                                st.warning("✗ Fail")
-                            
-                            # Show Why line using the simulator's function
-                            try:
-                                retrieved_ids = [p['id'] for p in passages]
-                                why = determine_why_reason(
-                                    {'outcome': 'pass' if run['auto_pass'] == 1 else 'fail'},
-                                    query_row,
-                                    gold_ids_list,
-                                    retrieved_ids
-                                )
-                                st.caption(f"Why: {why}")
-                            except Exception as e:
-                                st.caption(f"Why: (Could not determine: {e})")
-                else:
-                    st.info(f"No recorded runs found for {qid} with embedding {selected_embedding} and variant {selected_variant}. This combination may not have been part of the study.")
-            
-            # Total time
-            total_time = stage2_time + stage3_time + stage4_time + stage5_time + stage6_time + stage7_time
-            st.write(f"**Total time:** {total_time:.0f} ms")
-            
-            status.update(label="Done!", state="complete")
+                        st.warning("✗ Fail")
+                    try:
+                        from app.views.interactive_rag_simulator import determine_why_reason
+                        retrieved_ids = [p['id'] for p in passages]
+                        why = determine_why_reason(
+                            {'outcome': 'pass' if run['auto_pass'] == 1 else 'fail'},
+                            meta['query_row'],
+                            gold_ids_list,
+                            retrieved_ids
+                        )
+                        st.caption(f"Why: {why}")
+                    except Exception as e:
+                        st.caption(f"Why: (Could not determine: {e})")
+        else:
+            st.info(f"No recorded runs found for {meta['qid']} with embedding {meta['embedding']} and variant {meta['variant']}. This combination may not have been part of the study.")
+    
+    # Timing table
+    st.subheader("Timing")
+    timing_data = []
+    for stage_name, stage_data in stages.items():
+        timing_data.append({
+            "Stage": stage_name.capitalize(),
+            "Time (ms)": stage_data.get('duration_ms', 0)
+        })
+    timing_data.append({"Stage": "Total", "Time (ms)": result.get('total_time_ms', 0)})
+    st.dataframe(timing_data, use_container_width=True)
+    
+    # Debug expander
+    with st.expander("Raw result (debug)"):
+        st.json(result)
+
+
+# Render previous result if exists
+if "live_last_result" in st.session_state and "live_last_meta" in st.session_state:
+    render_result(st.session_state["live_last_result"], st.session_state["live_last_meta"])
+
+
+# Show progress during run
+if st.session_state.get("live_running", False):
+    with st.status("Running pipeline...", expanded=True) as status:
+        try:
+            meta = st.session_state.get("live_last_meta", {})
+            # Run pipeline
+            result = run_pipeline_and_store(meta)
+            st.session_state["live_last_result"] = result
+            status.update(label=f"Done in {result['total_time_ms']/1000:.1f}s", state="complete", expanded=False)
+        except Exception as e:
+            st.exception(e)
+            st.session_state["live_last_result"] = {'error': str(e)}
+            status.update(label="Error", state="error")
+        finally:
+            st.session_state["live_running"] = False
