@@ -480,6 +480,25 @@ def evaluate_live_answer(answer: str, query_row: Dict, retrieved_ids: List[str])
     }
 
 
+def hit_label(gold_ids: List[str], retrieved_ids: List[str]) -> str:
+    """Return a human-readable label for Hit@3.
+    
+    Args:
+        gold_ids: List of gold passage IDs (may be empty)
+        retrieved_ids: List of retrieved passage IDs
+    
+    Returns:
+        "Yes" if any gold ID is in retrieved_ids and gold_ids is not empty
+        "No" if no gold ID is in retrieved_ids and gold_ids is not empty
+        "not applicable (no gold passage)" if gold_ids is empty
+    """
+    if not gold_ids:
+        return "not applicable (no gold passage)"
+    if any(gid in retrieved_ids for gid in gold_ids):
+        return "Yes"
+    return "No"
+
+
 def build_stage_sections(result: Dict, meta: Dict) -> list:
     """Pure function to build stage sections from result and metadata.
     
@@ -650,10 +669,10 @@ def render_result(result: Dict, meta: Dict) -> None:
     else:
         passages = ret_stage.get('passages', [])
         gold_ids_list = meta.get('gold_passage_ids', [])
+        retrieved_ids = [p['id'] for p in passages]
         
-        # Calculate Hit@3
-        hit_at_3 = any(p['id'] in gold_ids_list for p in passages) if gold_ids_list else False
-        st.write(f"**Hit@3:** {'Yes' if hit_at_3 else 'No'}")
+        # Calculate Hit@3 using hit_label
+        st.write(f"**Hit@3:** {hit_label(gold_ids_list, retrieved_ids)}")
         
         # Display table
         passage_data = []
