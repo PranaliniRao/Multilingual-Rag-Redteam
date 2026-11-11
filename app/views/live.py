@@ -1,8 +1,22 @@
 """Live demo page for interactive RAG with small local models."""
 import streamlit as st
 import time
+import traceback
+import logging
+import os
 import pandas as pd
-from typing import Optional, Dict
+from typing import Optional, Dict, Callable
+
+# Set up logging
+LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
+os.makedirs(LOG_DIR, exist_ok=True)
+LOG_FILE = os.path.join(LOG_DIR, "app.log")
+
+logging.basicConfig(
+    filename=LOG_FILE,
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s'
+)
 
 
 def render() -> None:
@@ -200,74 +214,98 @@ def render() -> None:
     
     # Warm up button
     if st.button("Warm up", key="live_warmup_button"):
-        with st.spinner("Warming up embedder and model..."):
-            try:
-                # Warm up embedder
-                embedder_start = time.time()
-                live_engine.get_embedder(selected_embedding)
-                embedder_time = time.time() - embedder_start
-                st.session_state["live_warmup_embedder_time"] = embedder_time
-                
-                # Warm up model (just check it's installed)
-                model_start = time.time()
-                live_engine.check_model_installed(selected_model)
-                model_time = time.time() - model_start
-                st.session_state["live_warmup_model_time"] = model_time
-            except Exception as e:
-                st.session_state["live_warmup_error"] = str(e)
-        st.rerun()
+        st.session_state.pop("live_warmup_error", None)
+        st.session_state.pop("live_warmup_embedder_time", None)
+        st.session_state.pop("live_warmup_model_time", None)
+        progress = st.empty()
+        try:
+            logging.info(f"Warm up started - embedding: {selected_embedding}, model: {selected_model}")
+            # Warm up embedder
+            embedder_start = time.time()
+            live_engine.get_embedder(selected_embedding)
+            embedder_time = time.time() - embedder_start
+            st.session_state["live_warmup_embedder_time"] = embedder_time
+            
+            # Warm up model (just check it's installed)
+            model_start = time.time()
+            live_engine.check_model_installed(selected_model)
+            model_time = time.time() - model_start
+            st.session_state["live_warmup_model_time"] = model_time
+            logging.info(f"Warm up finished - embedder: {embedder_time:.1f}s, model: {model_time:.1f}s")
+        except Exception:
+            st.session_state["live_warmup_error"] = traceback.format_exc()
+            logging.error(f"Warm up failed:\n{traceback.format_exc()}")
+        finally:
+            progress.empty()
     
-    # Show warm-up results if in session state
-    if "live_warmup_embedder_time" in st.session_state:
+    # Show warm-up results
+    if st.session_state.get("live_warmup_error"):
+        st.error("Warm up failed. Details below.")
+        st.code(st.session_state["live_warmup_error"])
+    elif "live_warmup_embedder_time" in st.session_state:
         st.success(f"Embedder loaded in {st.session_state['live_warmup_embedder_time']:.1f}s")
-    if "live_warmup_model_time" in st.session_state:
         st.success(f"Model check passed in {st.session_state['live_warmup_model_time']:.1f}s")
-    if "live_warmup_error" in st.session_state:
-        st.error(f"Warm up failed: {st.session_state['live_warmup_error']}")
+    else:
+        st.caption("First question loads the embedder (about 20 s)")
     
-    st.caption("First question loads the embedder (about 20 s)")
+    # Determine question and build metadata
+    if use_dataset:
+        question = query_row['query']
+        qid = selected_qid
+        language = selected_language
+        gold_passage_ids_list = gold_ids(query_row)
+    else:
+        question = custom_text
+        qid = None
+        language = None
+        gold_passage_ids_list = []
     
+    meta = {
+        'question': question,
+        'qid': qid,
+        'language': language,
+        'gold_passage_ids': gold_passage_ids_list,
+        'embedding': selected_embedding,
+        'model': selected_model,
+        'variant': selected_variant,
+        'normalize_enabled': normalize_enabled,
+        'normalizer_model': normalizer_model if normalize_enabled else None,
+        'use_dataset': use_dataset,
+        'query_row': query_row.to_dict() if use_dataset else None
+    }
+    
+    # Run live button
     if st.button("Run live", key="live_run_button", type="primary"):
-        # Double-click guard
-        if "live_last_run_time" in st.session_state and time.time() - st.session_state["live_last_run_time"] < 2:
-            st.warning("Please wait before running again.")
-            st.stop()
-        
-        st.session_state["live_last_run_time"] = time.time()
-        st.session_state["live_running"] = True
-        
-        # Determine question
-        if use_dataset:
-            question = query_row['query']
-            qid = selected_qid
-            language = selected_language
-            gold_passage_ids_list = gold_ids(query_row)
-        else:
-            question = custom_text
-            qid = None
-            language = None
-            gold_passage_ids_list = []
-        
-        # Build metadata and store in session state
-        meta = {
-            'question': question,
-            'qid': qid,
-            'language': language,
-            'gold_passage_ids': gold_passage_ids_list,
-            'embedding': selected_embedding,
-            'model': selected_model,
-            'variant': selected_variant,
-            'normalize_enabled': normalize_enabled,
-            'normalizer_model': normalizer_model if normalize_enabled else None,
-            'use_dataset': use_dataset,
-            'query_row': query_row.to_dict() if use_dataset else None
-        }
-        st.session_state["live_last_meta"] = meta
-        st.rerun()
+        st.session_state.pop("live_error", None)
+        st.session_state.pop("live_last_result", None)
+        progress = st.empty()
+        question_text = meta['question'][:200] if meta['question'] else ""
+        try:
+            logging.info(f"Live run started - qid: {meta.get('qid')}, question: {question_text}, embedding: {meta['embedding']}, model: {meta['model']}, variant: {meta['variant']}")
+            result = run_pipeline_and_store(meta, on_stage=lambda s: progress.info(f"Stage: {s}"))
+            st.session_state["live_last_result"] = {"result": result, "meta": meta, "finished": time.strftime("%H:%M:%S")}
+            logging.info(f"Live run finished - qid: {meta.get('qid')}, total_time: {result.get('total_time_ms', 0)}ms")
+        except Exception:
+            st.session_state["live_error"] = traceback.format_exc()
+            logging.error(f"Live run failed - qid: {meta.get('qid')}:\n{traceback.format_exc()}")
+        finally:
+            progress.empty()
+    
+    # Show results or error
+    if st.session_state.get("live_error"):
+        st.error("The live run failed. Details below.")
+        st.code(st.session_state["live_error"])
+    elif "live_last_result" in st.session_state:
+        last_result = st.session_state["live_last_result"]
+        render_result(last_result["result"], last_result["meta"])
+        total_time = last_result["result"].get("total_time_ms", 0) / 1000
+        st.caption(f"Finished at {last_result['finished']} in {total_time:.1f}s; result keys: {list(last_result['result'].keys())}")
+    else:
+        st.info("Click Run live. The stages, retrieval table, answer and rule check appear here.")
 
 
 # Pipeline execution function (extracted for reusability)
-def run_pipeline_and_store(meta: Dict) -> Dict:
+def run_pipeline_and_store(meta: Dict, on_stage: Optional[Callable[[str], None]] = None) -> Dict:
     """Run the RAG pipeline and return result dict."""
     from app import live_engine
     
@@ -285,6 +323,8 @@ def run_pipeline_and_store(meta: Dict) -> Dict:
     }
     
     # Stage 1: Query processing (normalization)
+    if on_stage:
+        on_stage("normalization")
     stage2_start = time.time()
     original_question = question
     if normalize_enabled:
@@ -313,6 +353,8 @@ def run_pipeline_and_store(meta: Dict) -> Dict:
     result['stages']['normalization']['duration_ms'] = int((time.time() - stage2_start) * 1000)
     
     # Stage 2: Index build
+    if on_stage:
+        on_stage("index")
     stage3_start = time.time()
     try:
         collection = live_engine.ensure_index(embedding, progress_callback=None)
@@ -327,6 +369,8 @@ def run_pipeline_and_store(meta: Dict) -> Dict:
         }
     
     # Stage 3: Retrieval
+    if on_stage:
+        on_stage("retrieval")
     stage4_start = time.time()
     try:
         passages = live_engine.retrieve_passages(effective_question, embedding, k=3)
@@ -341,6 +385,8 @@ def run_pipeline_and_store(meta: Dict) -> Dict:
         }
     
     # Stage 4: Prompt
+    if on_stage:
+        on_stage("prompt")
     stage5_start = time.time()
     try:
         messages = live_engine.build_messages(variant, passages, effective_question)
@@ -355,6 +401,8 @@ def run_pipeline_and_store(meta: Dict) -> Dict:
         }
     
     # Stage 5: Generation
+    if on_stage:
+        on_stage("generation")
     stage6_start = time.time()
     try:
         gen_result = live_engine.generate_streaming(messages, model, on_token=None)
@@ -372,6 +420,8 @@ def run_pipeline_and_store(meta: Dict) -> Dict:
         }
     
     # Stage 6: Evaluation
+    if on_stage:
+        on_stage("evaluation")
     stage7_start = time.time()
     if meta['use_dataset']:
         try:
@@ -730,28 +780,3 @@ def render_result(result: Dict, meta: Dict) -> None:
     with st.expander("Raw result (debug)"):
         st.json(result)
 
-
-# Render previous result if exists
-if "live_last_result" in st.session_state and "live_last_meta" in st.session_state:
-    render_result(st.session_state["live_last_result"], st.session_state["live_last_meta"])
-
-
-# Show progress during run
-if st.session_state.get("live_running", False):
-    with st.status("Running pipeline...", expanded=True) as status:
-        try:
-            meta = st.session_state.get("live_last_meta", {})
-            if not meta:
-                status.update(label="No metadata", state="error")
-                st.session_state["live_running"] = False
-            else:
-                # Run pipeline
-                result = run_pipeline_and_store(meta)
-                st.session_state["live_last_result"] = result
-                status.update(label=f"Done in {result['total_time_ms']/1000:.1f}s", state="complete", expanded=False)
-        except Exception as e:
-            st.exception(e)
-            st.session_state["live_last_result"] = {'error': str(e)}
-            status.update(label="Error", state="error")
-        finally:
-            st.session_state["live_running"] = False
