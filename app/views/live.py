@@ -213,7 +213,8 @@ def render() -> None:
     if st.button("Warm up", key="live_warmup_button"):
         st.session_state.pop("live_warmup_error", None)
         st.session_state.pop("live_warmup_embedder_time", None)
-        st.session_state.pop("live_warmup_model_time", None)
+        st.session_state.pop("live_warmup_model_load_time", None)
+        st.session_state.pop("live_warmup_model_resident", None)
         progress = st.empty()
         try:
             logging.info(f"Warm up started - embedding: {selected_embedding}, model: {selected_model}")
@@ -223,12 +224,15 @@ def render() -> None:
             embedder_time = time.time() - embedder_start
             st.session_state["live_warmup_embedder_time"] = embedder_time
             
-            # Warm up model (just check it's installed)
-            model_start = time.time()
-            live_engine.check_model_installed(selected_model)
-            model_time = time.time() - model_start
-            st.session_state["live_warmup_model_time"] = model_time
-            logging.info(f"Warm up finished - embedder: {embedder_time:.1f}s, model: {model_time:.1f}s")
+            # Warm up model with real request
+            model_info = live_engine.warmup_model(selected_model)
+            st.session_state["live_warmup_model_load_time"] = model_info["load_duration_ms"]
+            
+            # Check if model is resident
+            resident_info = live_engine.model_resident_info(selected_model)
+            st.session_state["live_warmup_model_resident"] = resident_info
+            
+            logging.info(f"Warm up finished - embedder: {embedder_time:.1f}s, model load: {model_info['load_duration_ms']:.0f}ms, resident: {resident_info.get('resident', False) if resident_info else 'unknown'}")
         except Exception:
             st.session_state["live_warmup_error"] = traceback.format_exc()
             logging.error(f"Warm up failed:\n{traceback.format_exc()}")
@@ -241,7 +245,17 @@ def render() -> None:
         st.code(st.session_state["live_warmup_error"])
     elif "live_warmup_embedder_time" in st.session_state:
         st.success(f"Embedder loaded in {st.session_state['live_warmup_embedder_time']:.1f}s")
-        st.success(f"Model check passed in {st.session_state['live_warmup_model_time']:.1f}s")
+        model_load_ms = st.session_state.get("live_warmup_model_load_time", 0)
+        st.success(f"Model load duration: {model_load_ms:.0f}ms (from Ollama)")
+        resident_info = st.session_state.get("live_warmup_model_resident")
+        if resident_info:
+            if resident_info.get("resident"):
+                expiry = resident_info.get("expiry")
+                st.info(f"Model is resident in memory. Expires at: {expiry}")
+            else:
+                st.warning("Model is not resident in memory.")
+        else:
+            st.caption("Could not check model residency.")
     else:
         st.caption("First question loads the embedder (about 20 s)")
     
@@ -661,10 +675,12 @@ def build_stage_sections(result: Dict, meta: Dict) -> list:
             'content': f"Generation error: {gen_stage['error']}"
         })
     else:
+        prompt_tokens = gen_stage.get('prompt_eval_count', 0)
+        generated_tokens = gen_stage.get('eval_count', 0)
         sections.append({
             'title': 'Generation',
             'kind': 'generation',
-            'content': f"Answer: {gen_stage.get('answer', '')}\nModel: {meta.get('model', '')}\nTokens: {gen_stage.get('eval_count', 0)}\nLoad time: {gen_stage.get('load_time_ms', 0)} ms\nGeneration time: {gen_stage.get('generation_time_ms', 0)} ms"
+            'content': f"Answer: {gen_stage.get('answer', '')}\nModel: {meta.get('model', '')}\nPrompt tokens: {prompt_tokens}\nGenerated tokens: {generated_tokens}\nLoad time: {gen_stage.get('load_time_ms', 0)} ms\nGeneration time: {gen_stage.get('generation_time_ms', 0)} ms"
         })
     
     # Stage 5: Evaluation
@@ -814,9 +830,15 @@ def render_result(result: Dict, meta: Dict) -> None:
     else:
         st.write(f"**Answer:** {gen_stage.get('answer', '')}")
         st.write(f"**Model:** {meta.get('model', '')}")
-        st.write(f"**Prompt tokens:** {gen_stage.get('eval_count', 0)}")
-        st.write(f"**Generated tokens:** {gen_stage.get('eval_count', 0)}")  # Same for now, would need actual split
-        st.write(f"**Generation time:** {gen_stage.get('generation_time_ms', 0)} ms")
+        prompt_tokens = gen_stage.get('prompt_eval_count', 0)
+        generated_tokens = gen_stage.get('eval_count', 0)
+        st.write(f"**Prompt tokens:** {prompt_tokens}")
+        st.write(f"**Generated tokens:** {generated_tokens}")
+        gen_time = gen_stage.get('generation_time_ms', 0)
+        if gen_time > 0 and generated_tokens > 0:
+            tokens_per_sec = (generated_tokens / gen_time) * 1000
+            st.write(f"**Tokens/sec:** {tokens_per_sec:.1f}")
+        st.write(f"**Generation time:** {gen_time} ms")
     
     # Stage 5: Evaluation
     st.subheader("Evaluation")
@@ -855,6 +877,8 @@ def render_result(result: Dict, meta: Dict) -> None:
                 for run in recorded_runs:
                     st.markdown(f"**{run['llm']}**")
                     st.write(run['answer'])
+                    if run.get('prompt_eval_count') is not None or run.get('eval_count') is not None:
+                        st.caption(f"Prompt tokens: {run.get('prompt_eval_count', 'N/A')}, Generated tokens: {run.get('eval_count', 'N/A')}")
                     if run['auto_pass'] == 1:
                         st.success("Pass", icon=":material/check_circle:")
                     else:

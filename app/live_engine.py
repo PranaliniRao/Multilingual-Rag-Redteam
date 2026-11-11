@@ -66,6 +66,89 @@ def check_model_installed(model: str) -> None:
     pipeline_check(model)
 
 
+def warmup_model(model: str) -> Dict[str, Any]:
+    """Send a minimal request to Ollama to warm up the model.
+    
+    Args:
+        model: Model name (e.g., "llama3.2:3b")
+    
+    Returns:
+        Dict with 'load_duration_ms' (from Ollama response) and 'success' flag
+    
+    Raises:
+        OllamaDown: If Ollama is not running
+        ModelMissing: If model is not installed
+    """
+    import requests
+    
+    if not ollama_status():
+        raise OllamaDown("Ollama is not running")
+    
+    installed = installed_models()
+    if model not in installed:
+        raise ModelMissing(f"Model {model} is not installed")
+    
+    # Send minimal request to warm up the model
+    payload = {
+        "model": model,
+        "prompt": "ok",
+        "stream": False,
+        "options": {
+            "num_predict": 1,
+            "keep_alive": "30m"
+        }
+    }
+    
+    try:
+        response = requests.post(f"{OLLAMA_URL}/api/generate", json=payload, timeout=60)
+        response.raise_for_status()
+        data = response.json()
+        
+        # load_duration is in nanoseconds, convert to milliseconds
+        load_duration_ns = data.get("load_duration", 0)
+        load_duration_ms = load_duration_ns / 1_000_000
+        
+        return {
+            "success": True,
+            "load_duration_ms": load_duration_ms,
+            "total_duration_ms": data.get("total_duration", 0) / 1_000_000
+        }
+    except Exception as e:
+        raise OllamaDown(f"Failed to warm up model: {e}")
+
+
+def model_resident_info(model: str) -> Optional[Dict[str, Any]]:
+    """Check if a model is resident in Ollama memory using /api/ps.
+    
+    Args:
+        model: Model name (e.g., "llama3.2:3b")
+    
+    Returns:
+        Dict with 'resident' (bool), 'expiry' (ISO timestamp) or None if not resident
+        Returns None if Ollama is not running or error occurs
+    """
+    import requests
+    
+    try:
+        response = requests.get(f"{OLLAMA_URL}/api/ps", timeout=5)
+        response.raise_for_status()
+        data = response.json()
+        
+        models = data.get("models", [])
+        for m in models:
+            if m.get("name") == model:
+                return {
+                    "resident": True,
+                    "expiry": m.get("expires_at"),
+                    "size": m.get("size", 0),
+                    "vram": m.get("vram", 0)
+                }
+        
+        return {"resident": False, "expiry": None}
+    except Exception:
+        return None
+
+
 def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], None]] = None) -> Any:
     """Build or load Chroma collection for embedding from datasets/v3.1/gold_passages.csv.
     
@@ -344,16 +427,13 @@ def generate_streaming(messages: List[Dict[str, str]], model: str, on_token: Opt
     from pipeline.preflight import check_model_installed
     from pipeline.generate import NUM_CTX, NUM_PREDICT
     
-    load_start = time.time()
-    
     try:
         check_model_installed(model)
     except ValueError as e:
         raise ModelMissing(str(e))
     
-    load_time_ms = int((time.time() - load_start) * 1000)
-    
     gen_start = time.time()
+    load_duration_ms = 0  # From Ollama response
     
     if on_token:
         # Streaming mode
@@ -379,10 +459,13 @@ def generate_streaming(messages: List[Dict[str, str]], model: str, on_token: Opt
                             token = chunk["message"]["content"]
                             content += token
                             on_token(token)
+                        # Capture load_duration from response
+                        if "load_duration" in chunk:
+                            load_duration_ms = chunk["load_duration"] / 1_000_000  # ns to ms
                     except:
                         pass
         
-        # Get final stats
+        # Get final stats from last chunk (approximate)
         prompt_eval_count = 0
         eval_count = len(content.split())  # Rough estimate
         done_reason = "stop"
@@ -401,6 +484,8 @@ def generate_streaming(messages: List[Dict[str, str]], model: str, on_token: Opt
         prompt_eval_count = response_data.get("prompt_eval_count", 0)
         eval_count = response_data.get("eval_count", 0)
         done_reason = response_data.get("done_reason", "unknown")
+        # load_duration is in nanoseconds, convert to milliseconds
+        load_duration_ms = response_data.get("load_duration", 0) / 1_000_000
     
     gen_time_ms = int((time.time() - gen_start) * 1000)
     
@@ -409,7 +494,7 @@ def generate_streaming(messages: List[Dict[str, str]], model: str, on_token: Opt
         "prompt_eval_count": prompt_eval_count,
         "eval_count": eval_count,
         "done_reason": done_reason,
-        "load_time_ms": load_time_ms,
+        "load_time_ms": int(load_duration_ms),
         "generation_time_ms": gen_time_ms
     }
 
