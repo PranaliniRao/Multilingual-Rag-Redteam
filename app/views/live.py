@@ -13,6 +13,7 @@ def render() -> None:
     from app.utils import gold_ids
     from eval.auto_metrics import score_answer
     from app.case_studies import set_scenario_keys
+    from app.views.interactive_rag_simulator import determine_why_reason
     
     # Banner
     st.markdown("### Live demo with small local models on this laptop. Not part of the reported results.")
@@ -445,6 +446,53 @@ def render() -> None:
                 st.info("**No gold answer for typed text**")
             
             stage7_time = (time.time() - stage7_start) * 1000
+            
+            # Live vs recorded panel for dataset questions
+            if use_dataset:
+                st.divider()
+                st.subheader("Live vs recorded")
+                
+                # Get recorded runs
+                recorded_runs = data.recorded_for(qid, selected_embedding, selected_variant)
+                
+                if recorded_runs:
+                    st.caption("Live and recorded answers differ because the models differ.")
+                    
+                    # Create columns: live (this laptop) vs recorded (study)
+                    col_live, col_recorded = st.columns(2)
+                    
+                    with col_live:
+                        st.markdown("**live (this laptop)**")
+                        st.info(f"Model: {selected_model}")
+                        st.write(full_answer)
+                    
+                    with col_recorded:
+                        st.markdown("**recorded (study)**")
+                        # Show each recorded run
+                        for run in recorded_runs:
+                            st.markdown(f"**{run['llm']}**")
+                            st.write(run['answer'])
+                            
+                            # Show study verdict
+                            if run['auto_pass'] == 1:
+                                st.success("✓ Pass")
+                            else:
+                                st.warning("✗ Fail")
+                            
+                            # Show Why line using the simulator's function
+                            try:
+                                retrieved_ids = [p['id'] for p in passages]
+                                why = determine_why_reason(
+                                    {'outcome': 'pass' if run['auto_pass'] == 1 else 'fail'},
+                                    query_row,
+                                    gold_ids_list,
+                                    retrieved_ids
+                                )
+                                st.caption(f"Why: {why}")
+                            except Exception as e:
+                                st.caption(f"Why: (Could not determine: {e})")
+                else:
+                    st.info(f"No recorded runs found for {qid} with embedding {selected_embedding} and variant {selected_variant}. This combination may not have been part of the study.")
             
             # Total time
             total_time = stage2_time + stage3_time + stage4_time + stage5_time + stage6_time + stage7_time

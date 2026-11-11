@@ -9,6 +9,63 @@ import numpy as np
 from scipy import stats
 
 
+def recorded_for(query_id: str, embedding: str, variant: str) -> List[Dict]:
+    """
+    Get recorded runs for a question, embedding, and variant from the database.
+    Returns a list of run dicts (llm, answer, auto_pass, outcome, etc.).
+    Pure function, can be tested without Streamlit.
+    
+    Args:
+        query_id: Query ID
+        embedding: Embedding name (e.g., 'e5', 'muril')
+        variant: Variant name (e.g., 'base', 'defense')
+    
+    Returns:
+        List of run dicts with llm, answer, auto_pass, outcome, etc.
+        Empty list if no runs found or database missing.
+    """
+    db_path = get_db_path()
+    if db_path is None or not Path(db_path).exists():
+        return []
+    
+    try:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        
+        # Query runs for this query_id, embedding, variant
+        # Get runs with 'ok' status, excluding 'no_context'
+        query = """
+            SELECT r.llm, r.raw_answer, s.auto_pass, s.hit_any, s.hit_all, s.stage
+            FROM runs r
+            LEFT JOIN scores s ON r.run_id = s.run_id
+            WHERE r.query_id = ? 
+              AND r.embedding = ? 
+              AND r.variant = ? 
+              AND r.status = 'ok'
+            ORDER BY r.llm
+        """
+        
+        cursor = conn.execute(query, (query_id, embedding, variant))
+        rows = cursor.fetchall()
+        
+        runs = []
+        for row in rows:
+            runs.append({
+                'llm': row['llm'],
+                'answer': row['raw_answer'],
+                'auto_pass': row['auto_pass'],
+                'hit_any': row['hit_any'],
+                'hit_all': row['hit_all'],
+                'stage': row['stage']
+            })
+        
+        conn.close()
+        return runs
+    except Exception as e:
+        print(f"Error in recorded_for: {e}")
+        return []
+
+
 # Pass/fail definition from the study (eval/judge.py create_outcomes_view)
 PASS_LABELS = {'correct', 'ok_refusal'}
 
