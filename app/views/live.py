@@ -4,7 +4,6 @@ import time
 import traceback
 import logging
 import os
-import pandas as pd
 from typing import Optional, Dict, Callable
 
 # Set up logging
@@ -25,9 +24,7 @@ def render() -> None:
     from app import data
     from app import live_engine
     from app.utils import gold_ids
-    from eval.auto_metrics import score_answer
     from app.case_studies import set_scenario_keys
-    from app.views.interactive_rag_simulator import determine_why_reason
     
     # Banner
     st.markdown("### Live demo with small local models on this laptop. Not part of the reported results.")
@@ -315,7 +312,7 @@ def run_pipeline_and_store(meta: Dict, on_stage: Optional[Callable[[str], None]]
     variant = meta['variant']
     normalize_enabled = meta['normalize_enabled']
     normalizer_model = meta['normalizer_model']
-    gold_passage_ids_list = meta['gold_passage_ids']
+    _ = meta['gold_passage_ids']  # Used in render_result
     
     result = {
         'question': question,
@@ -357,7 +354,7 @@ def run_pipeline_and_store(meta: Dict, on_stage: Optional[Callable[[str], None]]
         on_stage("index")
     stage3_start = time.time()
     try:
-        collection = live_engine.ensure_index(embedding, progress_callback=None)
+        _ = live_engine.ensure_index(embedding, progress_callback=None)
         result['stages']['index'] = {
             'status': 'ok',
             'duration_ms': int((time.time() - stage3_start) * 1000)

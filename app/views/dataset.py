@@ -1,6 +1,5 @@
 """Dataset page: filterable table of 205 questions with CSV download."""
 import streamlit as st
-import pandas as pd
 from app import data
 
 

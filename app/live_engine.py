@@ -5,8 +5,8 @@ Reuses project functions; does not copy prompt strings or scoring logic.
 import os
 import time
 import hashlib
+import pandas as pd
 from typing import Dict, List, Optional, Any, Callable
-from dataclasses import dataclass
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
@@ -56,7 +56,7 @@ def installed_models() -> List[str]:
         response.raise_for_status()
         models = response.json().get("models", [])
         return [m["name"] for m in models]
-    except Exception as e:
+    except Exception:
         return []
 
 
@@ -463,7 +463,7 @@ def run_pipeline(
     # Stage 3: Load embedder (before ensure_index since retrieve uses it)
     embedder_start = time.time()
     try:
-        embedder = get_embedder(embedding)
+        _ = get_embedder(embedding)  # Load embedder to cache it
         embedder_time_ms = int((time.time() - embedder_start) * 1000)
         results["embedder"] = {"status": "loaded", "embedding": embedding, "duration_ms": embedder_time_ms}
         if on_stage:
@@ -474,7 +474,7 @@ def run_pipeline(
     # Stage 4: Ensure index
     index_start = time.time()
     try:
-        collection = ensure_index(embedding)
+        _ = ensure_index(embedding)  # Ensure index is built
         index_time_ms = int((time.time() - index_start) * 1000)
         results["index"] = {"status": "ready", "embedding": embedding, "duration_ms": index_time_ms}
         if on_stage:

@@ -1,9 +1,8 @@
 """Case study selection logic for demo app."""
 from app import data
 from app.utils import gold_ids
-import pandas as pd
 import json
-from typing import Dict, Optional, Tuple
+from typing import Dict
 
 
 def select_case_study_a():
