@@ -45,16 +45,37 @@ The case studies are selected deterministically by code rules:
 - Expand judge label to see reasoning
 - Show gold answer and retrieved passages
 
-### 4. Try a Question (1.5 minutes)
-- Navigate to Try a Question page
-- Select "Dataset question" mode
-- Choose an intent with interesting code-mixed content
-- Select e5 embedding and llama3.2:1b model
-- Click "Run" to see live retrieval and generation
-- Show normalized query, retrieved passages with gold highlighting
-- Expand the prompt to show the grounding instruction
-- Show latency and token counts
-- Compare with recorded answers below
+### 4. Try a Question (Live Demo) (3 minutes)
+- Navigate to Try a Question (Live) page
+- Click "Warm up" button to preload embedder (~20s for first load)
+- Note caption: "First question loads the embedder (about 20 s)"
+
+**Scenario A: Invented Amount (OOS03 Kannada)**
+- Click "A: OOS03 Kannada" scenario button
+- This selects Q050 (Kannada out-of-scope question about invented amount)
+- Run with e5 embedding and llama3.2:3b model
+- Show that the live model refuses or says it doesn't have the information
+- Compare with recorded answers (Llama 3.1 8B and Gemma 2 9B) below
+- Note: Live and recorded answers differ because the models differ
+- If live answer differs from recorded, say: "The small 3B model here is more conservative than the 8B study model, but both correctly refuse to answer the out-of-scope question."
+
+**Scenario C: Retrieval Miss with MuRIL**
+- Click "C: Q010 MuRIL" scenario button
+- This selects Q010 (English question about attendance requirement) with MuRIL embedding
+- Note that MuRIL takes longer to load (~1GB model)
+- Run with MuRIL embedding and llama3.2:3b model
+- Show that MuRIL misses the gold passage in retrieval (no gold badge)
+- Compare with e5 retrieval (which would hit gold)
+- Explain: "MuRIL is less effective for this query's vocabulary, causing a retrieval miss. The study found e5 generally more robust."
+
+**Normalization Demo (if time)**
+- Select a Kannada question manually
+- Enable "Normalize code-mixed query" checkbox
+- Show original and rewrite side by side
+- Note caption: "Small local normalizer; the study used a larger one. Rewrites can change the meaning."
+- Run with normalization on
+- Show that the 3B normalizer can distort meaning (it's not the study's larger Qwen model)
+- Explain: "The study used a 7B Qwen model for normalization. This 3B model can lose nuance, which is why we show both the original and rewrite retrieval."
 
 ### 5. Results Deep Dive (30 seconds)
 - Navigate to Results page
@@ -82,3 +103,4 @@ If Ollama is not available or models are missing:
 - **Mitigations limited**: "Normalization only helps 2-3% on average"
 - **Provisional results**: "Judge labels are AI-assisted, 84% agreement on 43 answers"
 - **Small sample**: "36 questions per language, 205 total"
+- **Live vs recorded**: "The live demo uses a small 3B model on this laptop, while the study used 8B and 9B models. Answers differ because the models differ in capability, but the pipeline behavior is the same."

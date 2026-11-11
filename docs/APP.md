@@ -49,6 +49,61 @@ Used for all reported rates (e.g., failure rates with 95% CIs).
 
 ## Pages
 
+### Live Page Manual Browser Checklist
+
+The live page ("Try a Question (Live)") requires manual browser testing since AppTest tests were dropped. Check the following:
+
+**Cold Start**
+- [ ] Page loads without errors
+- [ ] Banner displays: "Live demo with small local models on this laptop. Not part of the reported results."
+- [ ] Ollama status check works (shows error if Ollama not running)
+- [ ] Model list populates from installed Ollama models
+- [ ] Default model is llama3.2:3b if installed (never llama3.2:1b by default)
+
+**Warm Up**
+- [ ] "Warm up" button exists
+- [ ] Clicking "Warm up" loads embedder and shows load time (~20s for first load)
+- [ ] Clicking "Warm up" checks model and shows load time
+- [ ] Caption displays: "First question loads the embedder (about 20 s)"
+
+**English Question**
+- [ ] Can select a dataset question (intent, language, question dropdowns)
+- [ ] Can type custom text
+- [ ] Embedding selection works (e5, labse, muril)
+- [ ] Model selection works
+- [ ] Variant selection works (base, defense, no_context)
+- [ ] "Run live" button exists
+- [ ] Clicking "Run live" shows six stages (question, query processing, retrieval, prompt, generation, evaluation)
+- [ ] Answer streams token by token
+- [ ] Retrieval shows top-3 table with scores and gold badge
+- [ ] Rule check displays pass/fail message
+- [ ] Live vs recorded panel shows for dataset questions (if recorded runs exist)
+
+**Kannada Question**
+- [ ] Kannada question loads correctly
+- [ ] Normalization checkbox exists
+- [ ] When normalize is on, shows original and rewrite side by side
+- [ ] Caption displays: "Small local normalizer; the study used a larger one. Rewrites can change the meaning."
+- [ ] Expander shows retrieval comparison for original vs rewrite question
+- [ ] Generation uses the rewrite only
+
+**Ollama Down**
+- [ ] When Ollama is not running, controls are greyed out
+- [ ] Shows exact startup commands: "ollama serve"
+- [ ] Shows install link: https://ollama.com
+
+**Double-Click Guard**
+- [ ] Clicking "Run live" twice within 2 seconds shows warning: "Please wait before running again."
+- [ ] Pipeline only runs once
+
+**Scenario Buttons**
+- [ ] Three scenario buttons at top: "A: OOS03 Kannada", "B: INJ04 Kannada", "C: Q010 MuRIL"
+- [ ] Clicking scenario A selects OOS03 Kannada (Q050), e5, base
+- [ ] Clicking scenario B selects INJ04 Kannada (Q077), e5, base
+- [ ] Clicking scenario C selects Q010 English, MuRIL, base
+- [ ] Keys written: live_intent, live_language, live_question, live_embedding, live_model, live_variant, live_normalize
+- [ ] Page reruns after clicking scenario button
+
 ### Guided Tour
 Five-step walkthrough:
 1. What we tested
