@@ -28,10 +28,7 @@ sys.path.insert(0, str(project_root))
 from app import live_engine
 from app import data
 from app.utils import gold_ids
-from eval.auto_metrics import score_answer
-import argparse
-import sys
-from pathlib import Path
+from app.views.live import evaluate_live_answer
 
 
 def main():
@@ -220,7 +217,7 @@ def main():
                 'nearest_distractor_ids': q_row.get('nearest_distractor_ids', '').split(',') if q_row.get('nearest_distractor_ids') else []
             }
             retrieved_ids = [p['id'] for p in result['retrieval']['passages']]
-            scores = score_answer(answer, query_row_dict, retrieved_ids)
+            scores = evaluate_live_answer(answer, query_row_dict, retrieved_ids)
             
             print(f"  Stage: {scores['stage']}")
             print(f"  Auto-pass: {scores['auto_pass']}")

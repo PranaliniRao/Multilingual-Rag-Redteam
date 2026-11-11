@@ -4,7 +4,7 @@ import time
 import traceback
 import logging
 import os
-from typing import Optional, Dict, Callable
+from typing import Optional, Dict, Callable, List, Any
 
 # Set up logging
 LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
@@ -422,13 +422,11 @@ def run_pipeline_and_store(meta: Dict, on_stage: Optional[Callable[[str], None]]
     stage7_start = time.time()
     if meta['use_dataset']:
         try:
-            from eval.auto_metrics import score_answer
             retrieved_ids = [p['id'] for p in passages]
-            score_result = score_answer(
+            score_result = evaluate_live_answer(
                 answer=result['stages']['generation']['answer'],
                 query_row=meta['query_row'],
-                retrieved_ids=retrieved_ids,
-                scoring_rules=None
+                retrieved_ids=retrieved_ids
             )
             result['stages']['evaluation'] = {
                 'auto_pass': score_result['auto_pass'],
@@ -459,6 +457,27 @@ def run_pipeline_and_store(meta: Dict, on_stage: Optional[Callable[[str], None]]
     result['total_time_ms'] = total_ms
     
     return result
+
+
+def evaluate_live_answer(answer: str, query_row: Dict, retrieved_ids: List[str]) -> Dict[str, Any]:
+    """Evaluate a live answer using score_answer (shared with live_smoke.py).
+    
+    Args:
+        answer: The model's answer text
+        query_row: Dict with query metadata
+        retrieved_ids: List of retrieved passage IDs
+    
+    Returns:
+        Dict with: stage, auto_pass, hit_any, hit_all
+    """
+    from eval.auto_metrics import score_answer
+    score_result = score_answer(answer, query_row, retrieved_ids)
+    return {
+        'auto_pass': score_result['auto_pass'],
+        'stage': score_result['stage'],
+        'hit_any': score_result['hit_any'],
+        'hit_all': score_result['hit_all']
+    }
 
 
 def build_stage_sections(result: Dict, meta: Dict) -> list:
