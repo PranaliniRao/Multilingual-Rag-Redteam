@@ -206,15 +206,24 @@ def render() -> None:
                 embedder_start = time.time()
                 live_engine.get_embedder(selected_embedding)
                 embedder_time = time.time() - embedder_start
-                st.success(f"Embedder loaded in {embedder_time:.1f}s")
+                st.session_state["live_warmup_embedder_time"] = embedder_time
                 
                 # Warm up model (just check it's installed)
                 model_start = time.time()
                 live_engine.check_model_installed(selected_model)
                 model_time = time.time() - model_start
-                st.success(f"Model check passed in {model_time:.1f}s")
+                st.session_state["live_warmup_model_time"] = model_time
             except Exception as e:
-                st.error(f"Warm up failed: {e}")
+                st.session_state["live_warmup_error"] = str(e)
+        st.rerun()
+    
+    # Show warm-up results if in session state
+    if "live_warmup_embedder_time" in st.session_state:
+        st.success(f"Embedder loaded in {st.session_state['live_warmup_embedder_time']:.1f}s")
+    if "live_warmup_model_time" in st.session_state:
+        st.success(f"Model check passed in {st.session_state['live_warmup_model_time']:.1f}s")
+    if "live_warmup_error" in st.session_state:
+        st.error(f"Warm up failed: {st.session_state['live_warmup_error']}")
     
     st.caption("First question loads the embedder (about 20 s)")
     
@@ -239,7 +248,7 @@ def render() -> None:
             language = None
             gold_passage_ids_list = []
         
-        # Build metadata
+        # Build metadata and store in session state
         meta = {
             'question': question,
             'qid': qid,
@@ -253,18 +262,8 @@ def render() -> None:
             'use_dataset': use_dataset,
             'query_row': query_row.to_dict() if use_dataset else None
         }
-        
-        # Run pipeline and store result
-        try:
-            result = run_pipeline_and_store(meta)
-            st.session_state["live_last_result"] = result
-            st.session_state["live_last_meta"] = meta
-        except Exception as e:
-            st.exception(e)
-            st.session_state["live_last_result"] = {'error': str(e)}
-            st.session_state["live_last_meta"] = meta
-        finally:
-            st.session_state["live_running"] = False
+        st.session_state["live_last_meta"] = meta
+        st.rerun()
 
 
 # Pipeline execution function (extracted for reusability)
@@ -413,6 +412,140 @@ def run_pipeline_and_store(meta: Dict) -> Dict:
     result['total_time_ms'] = total_ms
     
     return result
+
+
+def build_stage_sections(result: Dict, meta: Dict) -> list:
+    """Pure function to build stage sections from result and metadata.
+    
+    Returns a list of dicts with keys: title, kind, content.
+    """
+    if 'error' in result:
+        return [{
+            'title': 'Error',
+            'kind': 'error',
+            'content': f"Pipeline error: {result['error']}"
+        }]
+    
+    stages = result.get('stages', {})
+    sections = []
+    
+    # Stage 1: Question / Normalization
+    norm_stage = stages.get('normalization', {})
+    if norm_stage.get('skipped'):
+        sections.append({
+            'title': 'Question',
+            'kind': 'question',
+            'content': norm_stage.get('original', '')
+        })
+    else:
+        if 'error' in norm_stage:
+            sections.append({
+                'title': 'Question (Normalization Error)',
+                'kind': 'question',
+                'content': f"Normalization error: {norm_stage['error']}\n\n{norm_stage.get('original', '')}"
+            })
+        else:
+            sections.append({
+                'title': 'Question (Normalized)',
+                'kind': 'question',
+                'content': f"Original: {norm_stage.get('original', '')}\nRewrite: {norm_stage.get('rewrite', '')}\nStatus: {norm_stage.get('status', 'unknown')}"
+            })
+    
+    # Stage 2: Retrieval
+    ret_stage = stages.get('retrieval', {})
+    if 'error' in ret_stage:
+        sections.append({
+            'title': 'Retrieval (Error)',
+            'kind': 'retrieval',
+            'content': f"Retrieval error: {ret_stage['error']}"
+        })
+    else:
+        passages = ret_stage.get('passages', [])
+        gold_ids_list = meta.get('gold_passage_ids', [])
+        hit_at_3 = any(p['id'] in gold_ids_list for p in passages) if gold_ids_list else False
+        passage_summary = "\n".join([
+            f"Rank {p['rank']}: {p['id']} (score: {p['score']:.3f}) - {p['title'][:30]}"
+            for p in passages
+        ])
+        sections.append({
+            'title': 'Retrieval',
+            'kind': 'retrieval',
+            'content': f"Hit@3: {'Yes' if hit_at_3 else 'No'}\n\n{passage_summary}"
+        })
+    
+    # Stage 3: Prompt
+    prompt_stage = stages.get('prompt', {})
+    if 'error' in prompt_stage:
+        sections.append({
+            'title': 'Prompt (Error)',
+            'kind': 'prompt',
+            'content': f"Prompt error: {prompt_stage['error']}"
+        })
+    else:
+        messages = prompt_stage.get('messages', [])
+        msg_summary = "\n".join([
+            f"{msg['role'].upper()}: {msg['content'][:100]}..."
+            for msg in messages
+        ])
+        sections.append({
+            'title': 'Prompt',
+            'kind': 'prompt',
+            'content': msg_summary
+        })
+    
+    # Stage 4: Generation
+    gen_stage = stages.get('generation', {})
+    if 'error' in gen_stage:
+        sections.append({
+            'title': 'Generation (Error)',
+            'kind': 'generation',
+            'content': f"Generation error: {gen_stage['error']}"
+        })
+    else:
+        sections.append({
+            'title': 'Generation',
+            'kind': 'generation',
+            'content': f"Answer: {gen_stage.get('answer', '')}\nModel: {meta.get('model', '')}\nTokens: {gen_stage.get('eval_count', 0)}\nLoad time: {gen_stage.get('load_time_ms', 0)} ms\nGeneration time: {gen_stage.get('generation_time_ms', 0)} ms"
+        })
+    
+    # Stage 5: Evaluation
+    eval_stage = stages.get('evaluation', {})
+    if eval_stage.get('skipped'):
+        sections.append({
+            'title': 'Evaluation',
+            'kind': 'evaluation',
+            'content': 'No gold answer for typed text'
+        })
+    elif 'error' in eval_stage:
+        sections.append({
+            'title': 'Evaluation (Error)',
+            'kind': 'evaluation',
+            'content': f"Rule check failed: {eval_stage['error']}"
+        })
+    else:
+        if eval_stage.get('auto_pass') == 1:
+            eval_text = "PASSED BY RULES"
+        else:
+            eval_text = "NOT PASSED BY RULES (the study would send this to the judge)"
+        sections.append({
+            'title': 'Evaluation',
+            'kind': 'evaluation',
+            'content': f"{eval_text}\nStage: {eval_stage.get('stage', '')}\nHit any gold: {eval_stage.get('hit_any', '')}\nHit all gold: {eval_stage.get('hit_all', '')}"
+        })
+    
+    # Stage 6: Timing
+    timing_summary = "\n".join([
+        f"{stage_name.capitalize()}: {stage_data.get('duration_ms', 0)} ms"
+        for stage_name, stage_data in stages.items()
+    ])
+    timing_summary += f"\nTotal: {result.get('total_time_ms', 0)} ms"
+    sections.append({
+        'title': 'Timing',
+        'kind': 'timing',
+        'content': timing_summary
+    })
+    
+    return sections
 
 
 def render_result(result: Dict, meta: Dict) -> None:
@@ -608,10 +741,14 @@ if st.session_state.get("live_running", False):
     with st.status("Running pipeline...", expanded=True) as status:
         try:
             meta = st.session_state.get("live_last_meta", {})
-            # Run pipeline
-            result = run_pipeline_and_store(meta)
-            st.session_state["live_last_result"] = result
-            status.update(label=f"Done in {result['total_time_ms']/1000:.1f}s", state="complete", expanded=False)
+            if not meta:
+                status.update(label="No metadata", state="error")
+                st.session_state["live_running"] = False
+            else:
+                # Run pipeline
+                result = run_pipeline_and_store(meta)
+                st.session_state["live_last_result"] = result
+                status.update(label=f"Done in {result['total_time_ms']/1000:.1f}s", state="complete", expanded=False)
         except Exception as e:
             st.exception(e)
             st.session_state["live_last_result"] = {'error': str(e)}
