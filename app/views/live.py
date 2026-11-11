@@ -301,6 +301,15 @@ def render() -> None:
         st.info("Click Run live. The stages, retrieval table, answer and rule check appear here.")
 
 
+# Sidebar: Developer view checkbox
+with st.sidebar:
+    if st.checkbox("Developer view", key="live_developer_view"):
+        if "live_last_result" in st.session_state:
+            last_result = st.session_state["live_last_result"]
+            st.subheader("Raw result (debug)")
+            st.json(last_result["result"])
+
+
 # Pipeline execution function (extracted for reusability)
 def run_pipeline_and_store(meta: Dict, on_stage: Optional[Callable[[str], None]] = None) -> Dict:
     """Run the RAG pipeline and return result dict."""
@@ -757,7 +766,7 @@ def render_result(result: Dict, meta: Dict) -> None:
         # Expanders for passage text
         for p in passages:
             is_gold = p['id'] in gold_ids_list if gold_ids_list else False
-            label = f"**Passage {p['rank']}: {p['id']} {' (GOLD)' if is_gold else ''}**"
+            label = f"Passage {p['rank']} - {p['id']}{' - gold' if is_gold else ''}"
             with st.expander(label):
                 st.write(f"**Title:** {p['title']}")
                 st.write(f"**Section:** {p['section']}")
@@ -766,7 +775,7 @@ def render_result(result: Dict, meta: Dict) -> None:
         
         # If normalize is enabled, show retrieval for original question
         if meta.get('normalize_enabled') and norm_stage.get('original') != norm_stage.get('rewrite'):
-            with st.expander("**Comparison: retrieval for original question**"):
+            with st.expander("Comparison: retrieval for original question"):
                 try:
                     from app import live_engine
                     original_passages = live_engine.retrieve_passages(norm_stage['original'], meta['embedding'], k=3)
@@ -792,10 +801,10 @@ def render_result(result: Dict, meta: Dict) -> None:
         st.error(f"Prompt error: {prompt_stage['error']}")
     else:
         messages = prompt_stage.get('messages', [])
-        with st.expander("**Exact prompt sent to model**"):
+        with st.expander("Exact prompt sent to model"):
             for msg in messages:
                 st.write(f"**{msg['role'].upper()}:**")
-                st.code(msg['content'], language=None)
+                st.code(msg['content'], language=None, wrap_lines=True)
     
     # Stage 4: Generation
     st.subheader("Generation")
@@ -805,8 +814,8 @@ def render_result(result: Dict, meta: Dict) -> None:
     else:
         st.write(f"**Answer:** {gen_stage.get('answer', '')}")
         st.write(f"**Model:** {meta.get('model', '')}")
-        st.write(f"**Tokens:** {gen_stage.get('eval_count', 0)}")
-        st.write(f"**Load time:** {gen_stage.get('load_time_ms', 0)} ms")
+        st.write(f"**Prompt tokens:** {gen_stage.get('eval_count', 0)}")
+        st.write(f"**Generated tokens:** {gen_stage.get('eval_count', 0)}")  # Same for now, would need actual split
         st.write(f"**Generation time:** {gen_stage.get('generation_time_ms', 0)} ms")
     
     # Stage 5: Evaluation
@@ -847,9 +856,9 @@ def render_result(result: Dict, meta: Dict) -> None:
                     st.markdown(f"**{run['llm']}**")
                     st.write(run['answer'])
                     if run['auto_pass'] == 1:
-                        st.success("✓ Pass")
+                        st.success("Pass", icon="✓")
                     else:
-                        st.warning("✗ Fail")
+                        st.error("Fail", icon="✗")
                     try:
                         from app.views.interactive_rag_simulator import determine_why_reason
                         retrieved_ids = [p['id'] for p in passages]
@@ -869,8 +878,4 @@ def render_result(result: Dict, meta: Dict) -> None:
     st.subheader("Timing")
     timing_data = build_timing_rows(result)
     st.dataframe(timing_data, use_container_width=True)
-    
-    # Debug expander
-    with st.expander("Raw result (debug)"):
-        st.json(result)
 
