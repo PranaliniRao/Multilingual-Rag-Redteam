@@ -27,7 +27,7 @@ def render() -> None:
     from app.case_studies import set_scenario_keys
     
     # Banner
-    st.markdown("### Live demo with small local models on this laptop. Not part of the reported results.")
+    st.markdown("### Live demo with small local models")
     st.markdown("*Use this to explore the pipeline with any question. Results shown here are not part of the study.*")
     
     # Scenario buttons
