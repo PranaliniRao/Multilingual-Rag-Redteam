@@ -79,6 +79,10 @@ def render() -> None:
     # Input section
     col1, col2 = st.columns([1, 1])
     
+    # Initialize variables
+    selected_qid = None
+    query_row = None
+    
     with col1:
         # Dataset question selection
         st.subheader("Or pick a dataset question")
@@ -120,6 +124,7 @@ def render() -> None:
     with col2:
         # Custom text input
         st.subheader("Or type your own text")
+        st.caption("If you type custom text, it will be used instead of the dataset question.")
         custom_text = st.text_area(
             "Custom question",
             key="live_text",
@@ -128,15 +133,15 @@ def render() -> None:
         )
     
     # Determine which question to use
-    use_dataset = selected_qid is not None if 'selected_qid' in locals() else False
+    # Custom text takes precedence if provided
     use_custom = bool(custom_text)
+    use_dataset = selected_qid is not None
+    
+    if use_custom:
+        use_dataset = False  # Custom text overrides dataset selection
     
     if not use_dataset and not use_custom:
         st.info("Select a dataset question or type your own question to continue.")
-        st.stop()
-    
-    if use_dataset and use_custom:
-        st.warning("Please select either a dataset question OR type custom text, not both.")
         st.stop()
     
     # Configuration
