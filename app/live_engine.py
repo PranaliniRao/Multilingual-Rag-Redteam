@@ -10,6 +10,62 @@ from typing import Dict, List, Optional, Any, Callable
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
+# Cache for Chroma client and KB hash check
+_chroma_client_cache: Dict[str, Any] = {}
+_kb_hash_cache: Dict[str, Dict[str, Any]] = {}  # {embedding: {hash, mtime}}
+
+
+def format_token_count(count: Optional[int]) -> str:
+    """Format token count, showing 'n/a (prompt cached by Ollama)' for 0.
+    
+    Args:
+        count: Token count (may be 0 or None)
+    
+    Returns:
+        Formatted string
+    """
+    if count is None or count == 0:
+        return "n/a (prompt cached by Ollama)"
+    return str(count)
+
+
+def prompt_segments(variant: str, messages: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+    """Return prompt segments with added sentence highlighting for defense variant.
+    
+    Args:
+        variant: Prompt variant ("base", "defense", "no_context")
+        messages: Message list from build_messages
+    
+    Returns:
+        List of dicts with 'text', 'is_added' (bool), 'role' fields
+    """
+    from pipeline.generate import BASE, DEFENSE, NO_CONTEXT_SYSTEM
+    
+    segments = []
+    
+    for msg in messages:
+        role = msg.get("role", "")
+        content = msg.get("content", "")
+        
+        if role == "system":
+            if variant == "defense":
+                # DEFENSE sentence should be highlighted
+                if content.startswith(BASE):
+                    base_part = BASE
+                    defense_part = DEFENSE
+                    segments.append({"text": base_part, "is_added": False, "role": role})
+                    segments.append({"text": defense_part, "is_added": True, "role": role})
+                else:
+                    segments.append({"text": content, "is_added": False, "role": role})
+            elif variant == "no_context":
+                segments.append({"text": content, "is_added": False, "role": role})
+            else:  # base
+                segments.append({"text": content, "is_added": False, "role": role})
+        else:
+            segments.append({"text": content, "is_added": False, "role": role})
+    
+    return segments
+
 # Typed exceptions
 class OllamaDown(Exception):
     """Ollama is not running or unreachable."""
@@ -180,15 +236,35 @@ def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], Non
     if emb_key not in EMBEDDERS:
         raise IndexBuildFailed(f"Unknown embedding: {embedding}. Available: {list(EMBEDDERS.keys())}")
     
-    client = chromadb.PersistentClient(path=CHROMA_DIR)
+    # Use cached Chroma client
+    if "chroma_client" not in _chroma_client_cache:
+        _chroma_client_cache["chroma_client"] = chromadb.PersistentClient(path=CHROMA_DIR)
+    client = _chroma_client_cache["chroma_client"]
+    
     name = f"kb_{emb_key}"
     
-    # Calculate current KB hash
+    # Calculate current KB hash and mtime
     try:
+        import os as os_module
+        file_mtime = os_module.path.getmtime(kb_csv)
         with open(kb_csv, 'rb') as f:
             current_hash = hashlib.sha256(f.read()).hexdigest()
     except Exception as e:
         raise IndexBuildFailed(f"Failed to read KB file {kb_csv}: {e}")
+    
+    # Check cache for KB hash
+    cache_key = f"{emb_key}"
+    if cache_key in _kb_hash_cache:
+        cached = _kb_hash_cache[cache_key]
+        if cached["mtime"] == file_mtime and cached["hash"] == current_hash:
+            # File unchanged, try to return existing collection
+            try:
+                existing = client.get_collection(name)
+                if progress_callback:
+                    progress_callback(f"Using cached collection for {embedding}")
+                return existing
+            except Exception:
+                pass  # Collection doesn't exist, will build
     
     # Check if collection exists and has matching hash
     try:
@@ -196,7 +272,8 @@ def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], Non
         existing_hash = existing.metadata.get('kb_hash') if existing.metadata else None
         
         if existing_hash == current_hash:
-            # Hash matches, return existing collection
+            # Hash matches, update cache and return existing collection
+            _kb_hash_cache[cache_key] = {"hash": current_hash, "mtime": file_mtime}
             if progress_callback:
                 progress_callback(f"Using existing collection for {embedding}")
             return existing
@@ -250,6 +327,9 @@ def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], Non
             embeddings=emb.docs(texts),
             metadatas=metadatas
         )
+        
+        # Update cache
+        _kb_hash_cache[cache_key] = {"hash": current_hash, "mtime": file_mtime}
         
         if progress_callback:
             progress_callback(f"Built collection for {embedding} with {len(rows)} passages")
@@ -528,15 +608,18 @@ def run_pipeline(
         OllamaDown, ModelMissing, IndexBuildFailed, EmbedderLoadFailed, Timeout
     """
     results = {}
-    start_time = time.time()
+    total_start = time.perf_counter()
     
     # Stage 1: Check Ollama
     if not ollama_status():
         raise OllamaDown("Ollama is not running")
     
     # Stage 2: Normalize
+    norm_start = time.perf_counter()
     if normalize:
         norm_result = normalize_question(question, normalizer_model)
+        norm_duration_ms = max(0, int((time.perf_counter() - norm_start) * 1000))
+        norm_result["duration_ms"] = norm_duration_ms
         results["normalization"] = norm_result
         effective_question = norm_result["text"]
         if on_stage:
@@ -546,52 +629,57 @@ def run_pipeline(
         effective_question = question
     
     # Stage 3: Load embedder (before ensure_index since retrieve uses it)
-    embedder_start = time.time()
+    embedder_start = time.perf_counter()
     try:
         _ = get_embedder(embedding)  # Load embedder to cache it
-        embedder_time_ms = int((time.time() - embedder_start) * 1000)
-        results["embedder"] = {"status": "loaded", "embedding": embedding, "duration_ms": embedder_time_ms}
+        embedder_duration_ms = max(0, int((time.perf_counter() - embedder_start) * 1000))
+        results["embedder"] = {"status": "loaded", "embedding": embedding, "duration_ms": embedder_duration_ms}
         if on_stage:
             on_stage("embedder", results["embedder"])
     except Exception as e:
         raise EmbedderLoadFailed(f"Failed to load embedder: {e}")
     
     # Stage 4: Ensure index
-    index_start = time.time()
+    index_start = time.perf_counter()
     try:
         _ = ensure_index(embedding)  # Ensure index is built
-        index_time_ms = int((time.time() - index_start) * 1000)
-        results["index"] = {"status": "ready", "embedding": embedding, "duration_ms": index_time_ms}
+        index_duration_ms = max(0, int((time.perf_counter() - index_start) * 1000))
+        results["index"] = {"status": "ready", "embedding": embedding, "duration_ms": index_duration_ms}
         if on_stage:
             on_stage("index", results["index"])
     except Exception as e:
         raise IndexBuildFailed(f"Failed to ensure index: {e}")
     
     # Stage 5: Retrieve
-    retrieve_start = time.time()
+    retrieve_start = time.perf_counter()
     passages = retrieve_passages(effective_question, embedding, k=3)
-    retrieve_time_ms = int((time.time() - retrieve_start) * 1000)
-    results["retrieval"] = {"passages": passages, "duration_ms": retrieve_time_ms}
+    retrieve_duration_ms = max(0, int((time.perf_counter() - retrieve_start) * 1000))
+    results["retrieval"] = {"passages": passages, "duration_ms": retrieve_duration_ms}
     if on_stage:
         on_stage("retrieval", results["retrieval"])
     
     # Stage 6: Build messages
-    msg_start = time.time()
+    msg_start = time.perf_counter()
     messages = build_messages(variant, passages, effective_question)
-    msg_time_ms = int((time.time() - msg_start) * 1000)
-    results["messages"] = {"variant": variant, "message_count": len(messages), "duration_ms": msg_time_ms}
+    msg_duration_ms = max(0, int((time.perf_counter() - msg_start) * 1000))
+    results["messages"] = {"variant": variant, "message_count": len(messages), "duration_ms": msg_duration_ms}
     if on_stage:
         on_stage("messages", results["messages"])
     
     # Stage 7: Generate
+    gen_start = time.perf_counter()
     try:
         gen_result = generate_streaming(messages, model, on_token=on_token)
+        gen_duration_ms = max(0, int((time.perf_counter() - gen_start) * 1000))
+        gen_result["duration_ms"] = gen_duration_ms
         results["generation"] = gen_result
         if on_stage:
             on_stage("generation", gen_result)
     except Exception as e:
         raise ModelMissing(f"Generation failed: {e}")
     
-    results["total_time_ms"] = int((time.time() - start_time) * 1000)
+    # Total time
+    total_duration_ms = max(0, int((time.perf_counter() - total_start) * 1000))
+    results["total_time_ms"] = total_duration_ms
     
     return results

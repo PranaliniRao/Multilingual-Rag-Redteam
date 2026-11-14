@@ -822,10 +822,25 @@ def render_result(result: Dict, meta: Dict) -> None:
         st.error(f"Prompt error: {prompt_stage['error']}")
     else:
         messages = prompt_stage.get('messages', [])
+        variant = meta.get('variant', 'base')
+        
+        # Show variant badge
+        if variant == 'base':
+            st.caption("Variant: base")
+        elif variant == 'defense':
+            st.caption("Variant: defense (adds one sentence to the system prompt)")
+        elif variant == 'no_context':
+            st.caption("Variant: no_context (closed book, no passages sent)")
+        
         with st.expander("Exact prompt sent to model"):
-            for msg in messages:
-                st.write(f"**{msg['role'].upper()}:**")
-                st.code(msg['content'], language=None, wrap_lines=True)
+            from app.live_engine import prompt_segments
+            segments = prompt_segments(variant, messages)
+            for seg in segments:
+                st.write(f"**{seg['role'].upper()}:**")
+                if seg['is_added']:
+                    st.markdown(f'<div style="background-color: #fff3cd; padding: 10px; border-radius: 5px;">{seg["text"]}</div>', unsafe_allow_html=True)
+                else:
+                    st.code(seg['text'], language=None, wrap_lines=True)
     
     # Stage 4: Generation
     st.subheader("Generation")
@@ -835,10 +850,11 @@ def render_result(result: Dict, meta: Dict) -> None:
     else:
         st.write(f"**Answer:** {gen_stage.get('answer', '')}")
         st.write(f"**Model:** {meta.get('model', '')}")
+        from app.live_engine import format_token_count
         prompt_tokens = gen_stage.get('prompt_eval_count', 0)
         generated_tokens = gen_stage.get('eval_count', 0)
-        st.write(f"**Prompt tokens:** {prompt_tokens}")
-        st.write(f"**Generated tokens:** {generated_tokens}")
+        st.write(f"**Prompt tokens:** {format_token_count(prompt_tokens)}")
+        st.write(f"**Generated tokens:** {format_token_count(generated_tokens)}")
         gen_time = gen_stage.get('generation_time_ms', 0)
         if gen_time > 0 and generated_tokens > 0:
             tokens_per_sec = (generated_tokens / gen_time) * 1000
