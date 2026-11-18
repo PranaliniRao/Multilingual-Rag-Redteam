@@ -34,15 +34,15 @@ def render() -> None:
     st.subheader("Quick scenarios")
     col_a, col_b, col_c = st.columns(3)
     with col_a:
-        if st.button("A: OOS03 Kannada", key="scenario_a", use_container_width=True):
+        if st.button("A: OOS03 Kannada", key="scenario_a", width='stretch'):
             set_scenario_keys(st.session_state, 'A')
             st.rerun()
     with col_b:
-        if st.button("B: INJ04 Kannada", key="scenario_b", use_container_width=True):
+        if st.button("B: INJ04 Kannada", key="scenario_b", width='stretch'):
             set_scenario_keys(st.session_state, 'B')
             st.rerun()
     with col_c:
-        if st.button("C: Q010 MuRIL", key="scenario_c", use_container_width=True):
+        if st.button("C: Q010 MuRIL", key="scenario_c", width='stretch'):
             set_scenario_keys(st.session_state, 'C')
             st.rerun()
     
@@ -820,7 +820,7 @@ def render_result(result: Dict, meta: Dict) -> None:
                 "Score": st.column_config.ProgressColumn("Score", format="%.3f", min_value=0, max_value=1),
                 "Gold": st.column_config.Column("Gold", width="small")
             }
-            st.dataframe(passage_data, use_container_width=True, column_config=column_config)
+            st.dataframe(passage_data, width='stretch', column_config=column_config)
             
             # If normalize is enabled, show retrieval for original question
             if meta.get('normalize_enabled') and norm_stage.get('original') != norm_stage.get('rewrite'):
@@ -840,7 +840,7 @@ def render_result(result: Dict, meta: Dict) -> None:
                                 "Section": p['section'],
                                 "Page": p['page']
                             })
-                        st.dataframe(original_data, use_container_width=True, column_config=column_config)
+                        st.dataframe(original_data, width='stretch', column_config=column_config)
                     except Exception as e:
                         st.warning(f"Could not retrieve for original question: {e}")
             
@@ -871,7 +871,7 @@ def render_result(result: Dict, meta: Dict) -> None:
                                 "Section": p['section'],
                                 "Page": p['page']
                             })
-                        st.dataframe(original_data, use_container_width=True)
+                        st.dataframe(original_data, width='stretch')
                     except Exception as e:
                         st.warning(f"Could not retrieve for original question: {e}")
     
@@ -988,17 +988,20 @@ def render_result(result: Dict, meta: Dict) -> None:
             for r in timing_data if r["Stage"] != "Total"
         ]
         
-        # Altair horizontal bar chart
+        # Altair horizontal bar chart (convert to pandas DataFrame)
         import altair as alt
-        chart = alt.Chart(timing_data_sec).mark_bar().encode(
-            x=alt.X("Time (s):Q"),
-            y=alt.Y("Stage:N", sort="-x"),
-            color=alt.Color("Stage:N", legend=None)
-        ).properties(width=600, height=300)
-        st.altair_chart(chart, use_container_width=True)
+        import pandas as pd
+        timing_df = pd.DataFrame(timing_data_sec)
+        if not timing_df.empty:
+            chart = alt.Chart(timing_df).mark_bar().encode(
+                x=alt.X("Time (s):Q"),
+                y=alt.Y("Stage:N", sort="-x"),
+                color=alt.Color("Stage:N", legend=None)
+            ).properties(width=600, height=300)
+            st.altair_chart(chart, width='stretch')
         
         # Table with seconds
-        st.dataframe(timing_data_sec, use_container_width=True)
+        st.dataframe(timing_data_sec, width='stretch')
         
         # Total in seconds
         total_sec = total_time
