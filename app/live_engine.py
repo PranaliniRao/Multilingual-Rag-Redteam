@@ -39,7 +39,7 @@ def prompt_segments(variant: str, messages: List[Dict[str, str]]) -> List[Dict[s
     Returns:
         List of dicts with 'text', 'is_added' (bool), 'role' fields
     """
-    from pipeline.generate import BASE, DEFENSE, NO_CONTEXT_SYSTEM
+    from pipeline.generate import BASE, DEFENSE
     
     segments = []
     

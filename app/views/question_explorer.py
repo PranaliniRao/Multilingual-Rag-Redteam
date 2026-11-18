@@ -131,9 +131,9 @@ def render():
         col1, col2, col3 = st.columns(3)
         with col1:
             if outcome == 'pass':
-                st.success(f"**PASS**")
+                st.success("**PASS**")
             else:
-                st.error(f"**FAIL**")
+                st.error("**FAIL**")
         
         with col2:
             st.caption(f"Source: {stage}")

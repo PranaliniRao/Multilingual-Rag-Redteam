@@ -104,7 +104,6 @@ def render_footer():
     import subprocess
 
     db_path = data.get_db_path()
-    stats = data.get_db_stats()
     
     # Get commit hash
     try:

@@ -1,6 +1,5 @@
 """Results page: filtered charts with CIs and p-values from committed tables."""
 import streamlit as st
-import pandas as pd
 import altair as alt
 from app import data
 
@@ -56,7 +55,7 @@ def render():
         attack_types.extend(runs['attack_type'].unique().tolist())
     elif t2 is not None and not t2.empty:
         attack_types.extend(t2['attack_type'].unique().tolist())
-    selected_attack = st.sidebar.selectbox("Attack Type", attack_types)
+    _ = st.sidebar.selectbox("Attack Type", attack_types)  # noqa: F841
     
     # Language filter
     languages = ['All']

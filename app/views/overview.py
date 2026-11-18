@@ -1,6 +1,5 @@
 """Overview page: headline cards, failure rate by language, findings summary."""
 import streamlit as st
-import pandas as pd
 import altair as alt
 from app import data
 

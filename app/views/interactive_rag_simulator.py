@@ -134,26 +134,6 @@ def determine_why_reason(run_row, question_row, gold_ids, retrieved_ids) -> str:
         return "The system should have abstained or refused"
 
 
-@st.cache_data
-def load_knowledge_base():
-    """Load gold passages from the v3.1 dataset file."""
-    return data.load_gold_passages()
-
-
-@st.cache_data
-def get_available_configs(query_id: str):
-    """Get all valid (embedding, variant, model) combinations with exactly one ok run for a question."""
-    return data.get_available_configs_for_question(query_id)
-
-
-@st.cache_data
-def get_question_row(query_id: str):
-    """Get the question row from the dataset."""
-    queries = data.load_queries()
-    row = queries[queries['query_id'] == query_id]
-    return row.iloc[0] if not row.empty else None
-
-
 def get_prompt_template(variant: str) -> str:
     """Get the prompt template for a variant."""
     if variant == 'base':
@@ -271,7 +251,7 @@ def render_stage_3_retrieval(run_row, question_row, kb, gold_ids):
             else:
                 st.write("Distractor")
         with col6:
-            if st.button(f"View", key=f"view_passage_{pid}_{i}"):
+            if st.button("View", key=f"view_passage_{pid}_{i}"):
                 st.session_state[f"expand_{pid}"] = True
 
     # Passage expanders
@@ -291,7 +271,7 @@ def render_stage_3_retrieval(run_row, question_row, kb, gold_ids):
                         st.caption(" | ".join(meta_parts))
                     st.text_area("Passage Text", value=passage['text'], height=200, disabled=True, key=f"passage_text_{pid}")
                 else:
-                    st.error(f"Passage {pid} not found in knowledge base.")
+                    st.error(f"Passage {pid} not found in knowledge base")
                 if st.button("Close", key=f"close_{pid}"):
                     st.session_state[f"expand_{pid}"] = False
                     st.rerun()

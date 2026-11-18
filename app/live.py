@@ -3,15 +3,14 @@ No Streamlit imports; pure functions only.
 """
 import os
 import time
-from typing import Dict, List, Optional, Any
-from pathlib import Path
+from typing import Dict, List, Any
 
 # Import pipeline components
 from pipeline.embeddings import EMBEDDERS
 from pipeline.retrieve import retrieve
-from pipeline.generate import generate, VARIANT_PROMPTS, NUM_CTX, NUM_PREDICT
+from pipeline.generate import generate, VARIANT_PROMPTS
 from pipeline.normalize import normalize_query, should_normalize
-from pipeline.preflight import check_model_installed, check_all_models_installed
+from pipeline.preflight import check_model_installed
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 

@@ -3,8 +3,8 @@ import subprocess
 import pytest
 
 
-def test_pyflakes_no_undefined_names():
-    """Run pyflakes on app/ to catch undefined names (F821)."""
+def test_pyflakes_no_undefined_unused_redefinition():
+    """Run pyflakes on app/ to catch F401 (unused imports), F811 (redefinition), F821 (undefined names)."""
     result = subprocess.run(
         ["./venv/Scripts/python.exe", "-m", "pyflakes", "app"],
         capture_output=True,
@@ -12,12 +12,15 @@ def test_pyflakes_no_undefined_names():
         cwd="."
     )
     
-    # Filter for undefined name errors (F821) only
-    undefined_errors = [line for line in result.stdout.split('\n') if 'undefined name' in line]
+    # Filter for F401, F811, F821 errors
+    genuine_errors = [
+        line for line in result.stdout.split('\n')
+        if 'imported but unused' in line or 'redefinition of' in line or 'undefined name' in line
+    ]
     
-    if undefined_errors:
-        print("Undefined name errors found:")
-        for line in undefined_errors:
+    if genuine_errors:
+        print("Genuine pyflakes errors found (F401, F811, F821):")
+        for line in genuine_errors:
             print(f"  {line}")
     
-    assert not undefined_errors, f"Undefined name errors found: {undefined_errors}"
+    assert not genuine_errors, f"Genuine pyflakes errors found: {genuine_errors}"
