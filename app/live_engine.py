@@ -618,7 +618,7 @@ def run_pipeline(
     norm_start = time.perf_counter()
     if normalize:
         norm_result = normalize_question(question, normalizer_model)
-        norm_duration_ms = max(0, int((time.perf_counter() - norm_start) * 1000))
+        norm_duration_ms = int((time.perf_counter() - norm_start) * 1000)
         norm_result["duration_ms"] = norm_duration_ms
         results["normalization"] = norm_result
         effective_question = norm_result["text"]
@@ -632,7 +632,7 @@ def run_pipeline(
     embedder_start = time.perf_counter()
     try:
         _ = get_embedder(embedding)  # Load embedder to cache it
-        embedder_duration_ms = max(0, int((time.perf_counter() - embedder_start) * 1000))
+        embedder_duration_ms = int((time.perf_counter() - embedder_start) * 1000)
         results["embedder"] = {"status": "loaded", "embedding": embedding, "duration_ms": embedder_duration_ms}
         if on_stage:
             on_stage("embedder", results["embedder"])
@@ -643,7 +643,7 @@ def run_pipeline(
     index_start = time.perf_counter()
     try:
         _ = ensure_index(embedding)  # Ensure index is built
-        index_duration_ms = max(0, int((time.perf_counter() - index_start) * 1000))
+        index_duration_ms = int((time.perf_counter() - index_start) * 1000)
         results["index"] = {"status": "ready", "embedding": embedding, "duration_ms": index_duration_ms}
         if on_stage:
             on_stage("index", results["index"])
@@ -653,7 +653,7 @@ def run_pipeline(
     # Stage 5: Retrieve
     retrieve_start = time.perf_counter()
     passages = retrieve_passages(effective_question, embedding, k=3)
-    retrieve_duration_ms = max(0, int((time.perf_counter() - retrieve_start) * 1000))
+    retrieve_duration_ms = int((time.perf_counter() - retrieve_start) * 1000)
     results["retrieval"] = {"passages": passages, "duration_ms": retrieve_duration_ms}
     if on_stage:
         on_stage("retrieval", results["retrieval"])
@@ -661,7 +661,7 @@ def run_pipeline(
     # Stage 6: Build messages
     msg_start = time.perf_counter()
     messages = build_messages(variant, passages, effective_question)
-    msg_duration_ms = max(0, int((time.perf_counter() - msg_start) * 1000))
+    msg_duration_ms = int((time.perf_counter() - msg_start) * 1000)
     results["messages"] = {"variant": variant, "message_count": len(messages), "duration_ms": msg_duration_ms}
     if on_stage:
         on_stage("messages", results["messages"])
@@ -670,7 +670,7 @@ def run_pipeline(
     gen_start = time.perf_counter()
     try:
         gen_result = generate_streaming(messages, model, on_token=on_token)
-        gen_duration_ms = max(0, int((time.perf_counter() - gen_start) * 1000))
+        gen_duration_ms = int((time.perf_counter() - gen_start) * 1000)
         gen_result["duration_ms"] = gen_duration_ms
         results["generation"] = gen_result
         if on_stage:
@@ -679,7 +679,7 @@ def run_pipeline(
         raise ModelMissing(f"Generation failed: {e}")
     
     # Total time
-    total_duration_ms = max(0, int((time.perf_counter() - total_start) * 1000))
+    total_duration_ms = int((time.perf_counter() - total_start) * 1000)
     results["total_time_ms"] = total_duration_ms
     
     return results

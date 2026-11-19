@@ -993,12 +993,21 @@ def render_result(result: Dict, meta: Dict) -> None:
         import pandas as pd
         timing_df = pd.DataFrame(timing_data_sec)
         if not timing_df.empty:
-            chart = alt.Chart(timing_df).mark_bar().encode(
-                x=alt.X("Time (s):Q"),
-                y=alt.Y("Stage:N", sort="-x"),
-                color=alt.Color("Stage:N", legend=None)
-            ).properties(width=600, height=300)
-            st.altair_chart(chart, width='stretch')
+            # Ensure correct dtypes
+            timing_df["Stage"] = timing_df["Stage"].astype(str)
+            timing_df["Time (s)"] = pd.to_numeric(timing_df["Time (s)"], errors="coerce")
+            timing_df = timing_df.dropna()
+            if not timing_df.empty:
+                chart = alt.Chart(timing_df).mark_bar().encode(
+                    x=alt.X("Time (s):Q", scale=alt.Scale(zero=True)),
+                    y=alt.Y("Stage:N", sort="-x"),
+                    color=alt.Color("Stage:N", legend=None)
+                ).properties(width=600, height=300)
+                st.altair_chart(chart, width='stretch')
+            else:
+                st.caption("No timing data available for chart")
+        else:
+            st.caption("No timing data available for chart")
         
         # Table with seconds
         st.dataframe(timing_data_sec, width='stretch')
