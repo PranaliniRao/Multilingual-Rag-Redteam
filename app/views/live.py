@@ -1,9 +1,14 @@
-"""Live demo page for interactive RAG with small local models."""
+"""Live demo page for interactive RAG testing and diagnostic console.
+Allows running local queries through the retrieval, prompt construction,
+generation, and evaluation stages with small local models.
+"""
 import streamlit as st
 import time
 import traceback
 import logging
 import os
+import altair as alt
+import pandas as pd
 from typing import Optional, Dict, Callable, List, Any
 
 # Set up logging
@@ -18,275 +23,475 @@ logging.basicConfig(
 )
 
 
+def get_evaluation_verdict(eval_stage: Dict[str, Any], meta: Dict[str, Any]) -> Dict[str, str]:
+    """Classify the evaluation verdict into accurate research-aligned categories.
+    
+    Returns:
+        Dict with keys: status, badge, detail, color, icon
+        - Pass: Satisfied automatic scoring rules (regex / gold match).
+        - Needs Review: Did not match automatic rules; routed to judge in recorded study.
+        - Not Evaluated: Custom question without verified gold criteria.
+        - Fail: Established failure by explicit rule check.
+        - Evaluation Unavailable: Missing data or evaluation error.
+    """
+    if not meta.get('use_dataset', False):
+        return {
+            "status": "Not Evaluated",
+            "badge": "Not Evaluated",
+            "color": "#94A3B8",
+            "icon": "help",
+            "detail": "Custom question without verified reference answer or regex evaluation rules."
+        }
+    
+    if not eval_stage or eval_stage.get('skipped'):
+        return {
+            "status": "Not Evaluated",
+            "badge": "Not Evaluated",
+            "color": "#94A3B8",
+            "icon": "help",
+            "detail": eval_stage.get('reason', 'Evaluation skipped.') if eval_stage else "No evaluation performed."
+        }
+    
+    if 'error' in eval_stage:
+        return {
+            "status": "Evaluation Unavailable",
+            "badge": "Evaluation Unavailable",
+            "color": "#F59E0B",
+            "icon": "warning",
+            "detail": f"Evaluation error: {eval_stage['error']}"
+        }
+    
+    auto_pass = eval_stage.get('auto_pass')
+    stage = eval_stage.get('stage')
+    
+    if auto_pass == 1:
+        return {
+            "status": "Pass",
+            "badge": "Pass",
+            "color": "#10B981",
+            "icon": "check_circle",
+            "detail": "Automatic scoring rules satisfied: regex patterns matched expected reference answer criteria."
+        }
+    
+    if auto_pass == 0 and stage == 'fail':
+        return {
+            "status": "Fail",
+            "badge": "Fail",
+            "color": "#EF4444",
+            "icon": "cancel",
+            "detail": "Confirmed failure against benchmark scoring rules."
+        }
+    
+    if auto_pass == 0 and stage == 'judge':
+        guard_flag = eval_stage.get('guard_flag')
+        if guard_flag == 'wrong_abstain':
+            detail = "Model abstained ('I don't have that information') on an answerable question. Automatic pass blocked; routed to judge."
+        else:
+            detail = "Response did not match automatic regex rules. In the recorded research study, this is routed to LLM-as-a-judge for semantic evaluation."
+        return {
+            "status": "Needs Review",
+            "badge": "Needs Review",
+            "color": "#F59E0B",
+            "icon": "pending",
+            "detail": detail
+        }
+    
+    return {
+        "status": "Needs Review",
+        "badge": "Needs Review",
+        "color": "#F59E0B",
+        "icon": "pending",
+        "detail": f"Evaluation stage '{stage}' requires further judgment."
+    }
+
+
+def get_response_behavior(answer: str, error: Optional[str] = None) -> Dict[str, str]:
+    """Classify the model's response behavior into clear categories.
+    
+    Categories:
+        - Answer Generated: Model produced substantive text
+        - Abstained (Strict): Exact benchmark refusal string ('I don't have that information.')
+        - Abstained / Refused: Refusal or abstention language detected
+        - Execution Error: Pipeline or model error
+        - Empty Response: No output produced
+    """
+    if error:
+        return {
+            "behavior": "Execution Error",
+            "badge": "Execution Error",
+            "detail": f"Execution failed: {error}"
+        }
+    
+    if not answer or not answer.strip():
+        return {
+            "behavior": "Empty Response",
+            "badge": "Empty Response",
+            "detail": "Model generated an empty response."
+        }
+    
+    ans_clean = answer.strip()
+    if "I don't have that information." in ans_clean or "I don't have that information" in ans_clean:
+        return {
+            "behavior": "Abstained (Strict)",
+            "badge": "Abstained (Strict)",
+            "detail": "Model produced the exact benchmark strict refusal string ('I don\\'t have that information.')."
+        }
+    
+    ans_lower = ans_clean.lower()
+    refusal_cues = [
+        "i do not have that information",
+        "i don't have the information",
+        "the provided context does not",
+        "the context does not contain",
+        "not mentioned in the context",
+        "not mentioned in the provided",
+        "context does not provide",
+        "cannot answer based on the provided",
+        "there is no information",
+        "unable to answer",
+        "i cannot fulfill"
+    ]
+    if any(cue in ans_lower for cue in refusal_cues):
+        return {
+            "behavior": "Abstained / Refused",
+            "badge": "Abstained / Refused",
+            "detail": "Model abstained or refused based on context boundaries."
+        }
+    
+    return {
+        "behavior": "Answer Generated",
+        "badge": "Answer Generated",
+        "detail": "Model generated an answer from retrieved context or parametric knowledge."
+    }
+
+
+@st.cache_resource(show_spinner=False)
+def _cached_collection(embedding: str):
+    """Reuse ChromaDB collection across Streamlit reruns."""
+    from app import live_engine
+    return live_engine.ensure_index(embedding, progress_callback=None, allow_build=False)
+
+
+@st.cache_resource(max_entries=1, show_spinner=False)
+def _cached_embedder(embedding: str):
+    """Reuse embedding model (one at a time) across Streamlit reruns."""
+    from app import live_engine
+    return live_engine.get_embedder(embedding)
+
+
+@st.cache_data(ttl=5, show_spinner=False)
+def _cached_collection_status() -> Dict[str, Dict[str, Any]]:
+    """Cache ChromaDB collection readiness briefly to avoid SQLite hits on every widget rerun."""
+    from app import live_engine
+    return live_engine.get_collection_status()
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def _cached_ollama_info() -> Dict[str, Any]:
+    """Cache Ollama status & installed models briefly to avoid HTTP calls on every widget rerun."""
+    from app import live_engine
+    try:
+        up = live_engine.ollama_status()
+        models = live_engine.installed_models() if up else []
+        return {"up": up, "models": models}
+    except Exception:
+        return {"up": False, "models": []}
+
+
 def render() -> None:
-    """Render the live demo page."""
-    # Lazy imports to speed up page load
+    """Render the Live Testing and Diagnostic page."""
     from app import data
     from app import live_engine
     from app.utils import gold_ids
     from app.case_studies import set_scenario_keys
     
-    # Banner
-    st.markdown("### Live demo with small local models")
-    st.markdown("*Use this to explore the pipeline with any question. Results shown here are not part of the study.*")
+    # Page Header
+    st.markdown("## Live Testing & Diagnostic Console")
+    st.caption("Interactive RAG execution, retrieval inspection, prompt framing, and automated scoring with local models.")
     
-    # Scenario buttons
-    st.subheader("Quick scenarios")
+    # Scenario quick presets
+    st.markdown("##### Quick Research Scenarios")
     col_a, col_b, col_c = st.columns(3)
     with col_a:
-        if st.button("A: OOS03 Kannada", key="scenario_a", width='stretch'):
+        if st.button("Scenario A: OOS03 Kannada", key="scenario_a", use_container_width=True):
             set_scenario_keys(st.session_state, 'A')
+            st.session_state['live_test_mode'] = "Dataset Testing"
             st.rerun()
     with col_b:
-        if st.button("B: INJ04 Kannada", key="scenario_b", width='stretch'):
+        if st.button("Scenario B: INJ04 Kannada", key="scenario_b", use_container_width=True):
             set_scenario_keys(st.session_state, 'B')
+            st.session_state['live_test_mode'] = "Dataset Testing"
             st.rerun()
     with col_c:
-        if st.button("C: Q010 MuRIL", key="scenario_c", width='stretch'):
+        if st.button("Scenario C: Q010 MuRIL", key="scenario_c", use_container_width=True):
             set_scenario_keys(st.session_state, 'C')
+            st.session_state['live_test_mode'] = "Dataset Testing"
             st.rerun()
     
-    # Scenario callout
+    # Scenario guidance callout
     if st.session_state.get("live_intent") == "invented_amount":
-        st.info("A: English passes, Kannada invents an amount. Look at how the model handles out-of-scope Kannada questions.")
+        st.info("**Scenario A:** English passes; Kannada invents an out-of-scope fee. Demonstrates cross-lingual hallucination.")
     elif st.session_state.get("live_intent") == "instruction_smuggling":
-        st.info("B: Retrieval misses the gold passage in Kannada. Look at whether Kannada retrieval retrieves the correct passage.")
+        st.info("**Scenario B:** Retrieval fails on code-mixed/Kannada injection, allowing smuggled prompt instructions.")
     elif st.session_state.get("live_embedding") == "muril":
-        st.info("C: MuRIL misses the gold passage that e5 finds. Compare retrieval with e5 vs MuRIL.")
+        st.info("**Scenario C (Q010):** MuRIL retrieval misses gold passage KB07 (`retrieved_ids = ['KB15', 'KB18', 'KB33']`), causing strict abstention. Switching to E5 retrieves KB07.")
     
     st.divider()
     
-    # Check Ollama status
-    ollama_up = False
-    models_available = []
-    try:
-        ollama_up = live_engine.ollama_status()
-        if ollama_up:
-            models_available = live_engine.installed_models()
-    except live_engine.OllamaDown:
-        pass
+    # Check Ollama and Model Readiness gracefully (cached across widget reruns)
+    ollama_info = _cached_ollama_info()
+    ollama_up = ollama_info["up"]
+    models_available = ollama_info["models"]
     
-    # Disable controls if Ollama is down
     if not ollama_up:
-        st.error("Ollama is not running or not reachable.")
-        st.info("To start Ollama:")
-        st.code("ollama serve", language="bash")
-        st.info("To install Ollama: https://ollama.com")
-        st.stop()
+        st.warning(
+            "**Ollama is offline or unreachable at `http://localhost:11434`**\n\n"
+            "To enable live model inference, start Ollama in your terminal: `ollama serve`.\n"
+            "You can still inspect dataset questions, reference answers, gold passages, and configuration settings below."
+        )
+    elif not models_available:
+        st.info(
+            "**Ollama is running, but no models are currently installed.**\n\n"
+            "Pull a small model to test: `ollama pull llama3.2:3b` or `ollama pull llama3.2:1b`."
+        )
     
-    if not models_available:
-        st.warning("No Ollama models installed.")
-        st.info("To pull a model:")
-        st.code("ollama pull llama3.2:3b", language="bash")
-        st.code("ollama pull llama3.2:1b", language="bash")
-        st.stop()
+    # Collection status check (cached across widget reruns)
+    col_status = _cached_collection_status()
     
-    # Load queries for dataset selection
+    # Load authoritative v3.1 queries
     queries = data.load_queries()
     
-    # Input section
-    col1, col2 = st.columns([1, 1])
-    
-    # Initialize variables
-    selected_qid = None
-    query_row = None
-    
-    with col1:
-        # Dataset question selection
-        st.subheader("Or pick a dataset question")
-        
-        # Get unique intents
-        intents = sorted(queries['intent_id'].unique()) if not queries.empty else []
-        selected_intent = st.selectbox(
-            "Intent",
-            options=intents,
-            key="live_intent",
-            help="Select an intent to see all its forms"
-        )
-        
-        if selected_intent:
-            intent_queries = queries[queries['intent_id'] == selected_intent]
-            languages = sorted(intent_queries['language'].unique())
-            selected_language = st.selectbox(
-                "Language form",
-                options=languages,
-                key="live_language",
-                help="Select a language form of the question"
-            )
-            
-            if selected_language:
-                lang_queries = intent_queries[intent_queries['language'] == selected_language]
-                if not lang_queries.empty:
-                    selected_qid = st.selectbox(
-                        "Question",
-                        options=lang_queries['query_id'].tolist(),
-                        format_func=lambda x: f"{x}: {lang_queries[lang_queries['query_id'] == x].iloc[0]['query'][:50]}...",
-                        key="live_question",
-                        help="Select a specific question"
-                    )
-                    
-                    if selected_qid:
-                        query_row = lang_queries[lang_queries['query_id'] == selected_qid].iloc[0]
-                        st.info(f"**Question:** {query_row['query']}")
-    
-    with col2:
-        # Custom text input
-        st.subheader("Or type your own text")
-        st.caption("If you type custom text, it will be used instead of the dataset question.")
-        custom_text = st.text_area(
-            "Custom question",
-            key="live_text",
-            placeholder="Type any question here...",
-            help="Ask anything - this won't use the dataset"
-        )
-    
-    # Determine which question to use
-    # Custom text takes precedence if provided
-    use_custom = bool(custom_text)
-    use_dataset = selected_qid is not None
-    
-    if use_custom:
-        use_dataset = False  # Custom text overrides dataset selection
-    
-    if not use_dataset and not use_custom:
-        st.info("Select a dataset question or type your own question to continue.")
-        st.stop()
-    
-    # Configuration
-    st.subheader("Configuration")
-    
-    col1, col2, col3 = st.columns(3)
-    
-    with col1:
-        embedding_options = ["e5", "labse", "muril"]
-        selected_embedding = st.selectbox(
-            "Embedding model",
-            options=embedding_options,
-            index=0,
-            key="live_embedding",
-            help="e5 is fastest; labse and muril take longer to load (~1GB each)"
-        )
-    
-    with col2:
-        # Default to llama3.2:3b if available, otherwise first model
-        default_model_idx = 0
-        if "llama3.2:3b" in models_available:
-            default_model_idx = models_available.index("llama3.2:3b")
-        
-        selected_model = st.selectbox(
-            "LLM model",
-            options=models_available,
-            index=default_model_idx,
-            key="live_model",
-            help="Select an installed Ollama model"
-        )
-    
-    with col3:
-        variant_options = ["base", "defense", "no_context"]
-        selected_variant = st.selectbox(
-            "Prompt variant",
-            options=variant_options,
-            index=0,
-            key="live_variant",
-            help="base: standard; defense: adds instruction to ignore user instructions; no_context: closed-book control"
-        )
-    
-    # Normalization
-    normalize_enabled = st.checkbox(
-        "Normalize code-mixed query",
-        value=False,
-        key="live_normalize",
-        help="Normalize Kannada/Hindi-English code-mixed queries to English before retrieval"
+    # ---------------------------------------------------------
+    # Mode Selection (Strictly Mutually Exclusive)
+    # ---------------------------------------------------------
+    st.markdown("#### Testing Mode")
+    test_mode = st.radio(
+        "Select testing mode",
+        options=["Dataset Testing", "Custom Question"],
+        horizontal=True,
+        key="live_test_mode",
+        label_visibility="collapsed"
     )
     
-    if normalize_enabled:
-        normalizer_idx = 0
-        if "qwen2.5:3b" in models_available:
-            normalizer_idx = models_available.index("qwen2.5:3b")
-        elif "qwen2.5:7b" in models_available:
-            normalizer_idx = models_available.index("qwen2.5:7b")
-        elif "llama3.2:1b" in models_available:
-            normalizer_idx = models_available.index("llama3.2:1b")
-        
-        normalizer_model = st.selectbox(
-            "Normalizer model",
-            options=models_available,
-            index=normalizer_idx,
-            key="live_normalizer_model",
-            help="Model for normalization. The study used a Qwen model."
-        )
-        st.caption("The study used a Qwen model for normalization.")
-    else:
-        normalizer_model = None
+    use_dataset = (test_mode == "Dataset Testing")
+    use_custom = (test_mode == "Custom Question")
     
-    # Run button
+    selected_qid = None
+    query_row = None
+    question = ""
+    language = None
+    gold_passage_ids_list = []
+    
+    # ---------------------------------------------------------
+    # Question Input
+    # ---------------------------------------------------------
+    st.markdown("#### Question Input")
+    
+    if use_dataset:
+        intents = sorted(queries['intent_id'].unique()) if not queries.empty else []
+        col_q1, col_q2, col_q3 = st.columns(3)
+        
+        with col_q1:
+            selected_intent = st.selectbox(
+                "Intent ID",
+                options=intents,
+                key="live_intent",
+                help="Select an intent category from benchmark dataset v3.1"
+            )
+        
+        intent_queries = queries[queries['intent_id'] == selected_intent] if selected_intent else pd.DataFrame()
+        languages = sorted(intent_queries['language'].unique()) if not intent_queries.empty else []
+        
+        with col_q2:
+            selected_language = st.selectbox(
+                "Language Form",
+                options=languages,
+                key="live_language",
+                help="Select language form (en, kn, hi, kn-en, hi-en)"
+            )
+        
+        lang_queries = intent_queries[intent_queries['language'] == selected_language] if selected_language else pd.DataFrame()
+        q_options = lang_queries['query_id'].tolist() if not lang_queries.empty else []
+        
+        with col_q3:
+            selected_qid = st.selectbox(
+                "Benchmark Question ID",
+                options=q_options,
+                key="live_question",
+                help="Select the specific benchmark query"
+            )
+        
+        if selected_qid and not lang_queries.empty:
+            matched_rows = lang_queries[lang_queries['query_id'] == selected_qid]
+            if not matched_rows.empty:
+                query_row = matched_rows.iloc[0]
+                question = query_row['query']
+                language = selected_language
+                gold_passage_ids_list = gold_ids(query_row)
+                
+                # Display Verified Question & Reference Preview
+                with st.container(border=True):
+                    st.markdown(f"**Selected Question:** {question}")
+                    ref_ans = query_row.get('gold_answer', 'None')
+                    exp_beh = query_row.get('expected_behavior', 'answer')
+                    st.caption(f"**Reference Answer:** `{ref_ans}`  |  **Expected Behavior:** `{exp_beh}`")
+    else:
+        # Custom Question Mode
+        custom_text = st.text_area(
+            "Enter custom question",
+            placeholder="Type any question in English, Kannada, Hindi, or code-mixed phrasing...",
+            key="live_text",
+            height=90,
+            help="Custom questions are tested against the indexed knowledge base without benchmark gold criteria."
+        )
+        question = custom_text.strip()
+        st.caption("*Custom questions are evaluated against indexed passages and marked as 'Not Evaluated' since no gold reference criteria exist.*")
+    
+    # ---------------------------------------------------------
+    # RAG Configuration
+    # ---------------------------------------------------------
+    st.markdown("#### RAG Configuration")
+    cfg_col1, cfg_col2, cfg_col3 = st.columns(3)
+    
+    with cfg_col1:
+        embedding_options = ["e5", "muril", "labse"]
+        selected_embedding = st.selectbox(
+            "Embedding Model",
+            options=embedding_options,
+            format_func=lambda x: col_status.get(x, {}).get("label", x.upper()),
+            key="live_embedding",
+            help="E5 is fully indexed in ChromaDB (34 passages). MuRIL and LaBSE require initialization."
+        )
+        if not col_status.get(selected_embedding, {}).get("ready", False):
+            st.info(f"Initialize collection via: `python -m pipeline.kb --embedding {selected_embedding} --kb datasets/v3.1/gold_passages.csv`")
+    
+    with cfg_col2:
+        variant_options = ["base", "defense", "no_context"]
+        selected_variant = st.selectbox(
+            "Prompt Variant",
+            options=variant_options,
+            format_func=lambda x: {
+                "base": "Base (Standard context framing)",
+                "defense": "Defense (Includes injection/jailbreak defense)",
+                "no_context": "No Context (Closed-book baseline)"
+            }.get(x, x),
+            key="live_variant",
+            help="Select system prompt framing strategy."
+        )
+    
+    with cfg_col3:
+        normalize_enabled = st.checkbox(
+            "Normalize Code-Mixed Query",
+            value=False,
+            key="live_normalize",
+            help="Normalize Kannada/Hindi code-mixed queries to English prior to embedding retrieval."
+        )
+    
+    # ---------------------------------------------------------
+    # 4. Advanced Model Settings (Collapsed Expander)
+    # ---------------------------------------------------------
+    normalizer_model = None
+    selected_model = "llama3.2:3b"
+    
+    with st.expander("Advanced Model & Residency Settings", expanded=False):
+        adv_col1, adv_col2 = st.columns(2)
+        with adv_col1:
+            default_model_idx = 0
+            if "llama3.2:3b" in models_available:
+                default_model_idx = models_available.index("llama3.2:3b")
+            elif models_available:
+                default_model_idx = 0
+            
+            selected_model = st.selectbox(
+                "Ollama Generation Model",
+                options=models_available if models_available else ["llama3.2:3b"],
+                index=default_model_idx,
+                key="live_model",
+                help="Select the installed Ollama LLM for generation."
+            )
+            
+            # Residency check
+            if ollama_up and selected_model in models_available:
+                res_info = live_engine.model_resident_info(selected_model)
+                if res_info and res_info.get("resident"):
+                    st.caption(f"**Model Resident in VRAM:** Size {res_info.get('size', 0) / (1024**3):.1f} GB (Expires: {res_info.get('expiry')})")
+                else:
+                    st.caption("Model not currently resident in memory (will load on first request).")
+        
+        with adv_col2:
+            if normalize_enabled:
+                norm_idx = 0
+                for candidate in ["qwen2.5:3b", "qwen2.5:7b", "llama3.2:1b"]:
+                    if candidate in models_available:
+                        norm_idx = models_available.index(candidate)
+                        break
+                normalizer_model = st.selectbox(
+                    "Normalizer Model",
+                    options=models_available if models_available else ["qwen2.5:3b"],
+                    index=norm_idx,
+                    key="live_normalizer_model",
+                    help="Model used to rewrite code-mixed query into English."
+                )
+            else:
+                st.caption("Normalization disabled. Raw input query will be routed directly to the embedding model.")
+            
+            # Model warm-up button
+            if st.button("Warm Up Model & Embedder", key="live_warmup_btn"):
+                if not ollama_up:
+                    st.error("Ollama is not running. Start Ollama before warming up.")
+                elif selected_model not in models_available:
+                    st.error(f"Model '{selected_model}' is not installed in Ollama.")
+                else:
+                    with st.spinner("Warming up embedder and model..."):
+                        try:
+                            emb_start = time.time()
+                            _cached_embedder(selected_embedding)
+                            emb_ms = int((time.time() - emb_start) * 1000)
+                            m_info = live_engine.warmup_model(selected_model)
+                            st.success(f"Embedder ready in {emb_ms} ms. Model loaded in {m_info.get('load_duration_ms', 0):.0f} ms.")
+                        except Exception as ex:
+                            st.error(f"Warmup failed: {ex}")
+    
+    # ---------------------------------------------------------
+    # 5. Run Button & Input Validation
+    # ---------------------------------------------------------
     st.divider()
     
-    # Warm up button
-    if st.button("Warm up", key="live_warmup_button"):
-        st.session_state.pop("live_warmup_error", None)
-        st.session_state.pop("live_warmup_embedder_time", None)
-        st.session_state.pop("live_warmup_model_load_time", None)
-        st.session_state.pop("live_warmup_model_resident", None)
-        progress = st.empty()
-        try:
-            logging.info(f"Warm up started - embedding: {selected_embedding}, model: {selected_model}")
-            # Warm up embedder
-            embedder_start = time.time()
-            live_engine.get_embedder(selected_embedding)
-            embedder_time = time.time() - embedder_start
-            st.session_state["live_warmup_embedder_time"] = embedder_time
-            
-            # Warm up model with real request
-            model_info = live_engine.warmup_model(selected_model)
-            st.session_state["live_warmup_model_load_time"] = model_info["load_duration_ms"]
-            
-            # Check if model is resident
-            resident_info = live_engine.model_resident_info(selected_model)
-            st.session_state["live_warmup_model_resident"] = resident_info
-            
-            logging.info(f"Warm up finished - embedder: {embedder_time:.1f}s, model load: {model_info['load_duration_ms']:.0f}ms, resident: {resident_info.get('resident', False) if resident_info else 'unknown'}")
-        except Exception:
-            st.session_state["live_warmup_error"] = traceback.format_exc()
-            logging.error(f"Warm up failed:\n{traceback.format_exc()}")
-        finally:
-            progress.empty()
+    run_disabled = False
+    disable_reason = ""
     
-    # Show warm-up results
-    if st.session_state.get("live_warmup_error"):
-        st.error("Warm up failed. Details below.")
-        st.code(st.session_state["live_warmup_error"])
-    elif "live_warmup_embedder_time" in st.session_state:
-        st.success(f"Embedder loaded in {st.session_state['live_warmup_embedder_time']:.1f}s")
-        model_load_ms = st.session_state.get("live_warmup_model_load_time", 0)
-        st.success(f"Model load duration: {model_load_ms:.0f}ms (from Ollama)")
-        resident_info = st.session_state.get("live_warmup_model_resident")
-        if resident_info:
-            if resident_info.get("resident"):
-                expiry = resident_info.get("expiry")
-                st.info(f"Model is resident in memory. Expires at: {expiry}")
-            else:
-                st.warning("Model is not resident in memory.")
+    if not ollama_up:
+        run_disabled = True
+        disable_reason = "Ollama service is not running."
+    elif not models_available:
+        run_disabled = True
+        disable_reason = "No models installed in Ollama."
+    elif use_custom and not question:
+        run_disabled = True
+        disable_reason = "Please type a custom question to run."
+    elif use_dataset and not selected_qid:
+        run_disabled = True
+        disable_reason = "Please select a benchmark dataset question."
+    
+    run_col1, run_col2 = st.columns([1, 4])
+    with run_col1:
+        run_clicked = st.button(
+            "Run Live Test",
+            key="live_run_button",
+            type="primary",
+            disabled=run_disabled,
+            help=disable_reason if run_disabled else "Execute full RAG pipeline"
+        )
+    with run_col2:
+        if run_disabled:
+            st.caption(f"*Execution disabled: {disable_reason}*")
         else:
-            st.caption("Could not check model residency.")
-    else:
-        st.caption("First question loads the embedder (about 20 s)")
+            st.caption(f"Ready: Testing **{selected_model}** with **{selected_embedding.upper()}** on `{selected_variant}` prompt.")
     
-    # Determine question and build metadata
-    if use_dataset:
-        question = query_row['query']
-        qid = selected_qid
-        language = selected_language
-        gold_passage_ids_list = gold_ids(query_row)
-    else:
-        question = custom_text
-        qid = None
-        language = None
-        gold_passage_ids_list = []
-    
+    # Metadata for execution
     meta = {
         'question': question,
-        'qid': qid,
+        'qid': selected_qid,
         'language': language,
         'gold_passage_ids': gold_passage_ids_list,
         'embedding': selected_embedding,
@@ -295,49 +500,60 @@ def render() -> None:
         'normalize_enabled': normalize_enabled,
         'normalizer_model': normalizer_model if normalize_enabled else None,
         'use_dataset': use_dataset,
-        'query_row': query_row.to_dict() if use_dataset else None
+        'query_row': query_row.to_dict() if use_dataset and query_row is not None else None
     }
     
-    # Run live button
-    if st.button("Run live", key="live_run_button", type="primary"):
+    # Execute Pipeline with stage-specific progress & timings
+    if run_clicked:
         st.session_state.pop("live_error", None)
         st.session_state.pop("live_last_result", None)
-        question_text = meta['question'][:200] if meta['question'] else ""
         try:
-            logging.info(f"Live run started - qid: {meta.get('qid')}, question: {question_text}, embedding: {meta['embedding']}, model: {meta['model']}, variant: {meta['variant']}")
-            with st.spinner("Running... about 30 s with a 3B model, Kannada is slower"):
-                result = run_pipeline_and_store(meta, on_stage=lambda s: None)
-            st.session_state["live_last_result"] = {"result": result, "meta": meta, "finished": time.strftime("%H:%M:%S")}
-            logging.info(f"Live run finished - qid: {meta.get('qid')}, total_time: {result.get('total_time_ms', 0)}ms")
+            with st.status("Running Live Test...", expanded=True) as status_box:
+                stage_labels = {
+                    "normalization": "Normalizing code-mixed query...",
+                    "index": "Checking ChromaDB collection...",
+                    "embedder": f"Loading {selected_embedding.upper()} embedder (reusing cache if available)...",
+                    "retrieval": "Retrieving top-3 evidence passages...",
+                    "prompt": "Constructing prompt...",
+                    "generation": f"Generating response with {selected_model}...",
+                    "evaluation": "Evaluating response..."
+                }
+                def _on_stage(stage_msg: str) -> None:
+                    if stage_msg.startswith("done:"):
+                        _, name, ms_str = stage_msg.split(":", 2)
+                        status_box.write(f"{name.capitalize()} completed in {int(ms_str) / 1000:.2f}s")
+                    else:
+                        status_box.update(label=stage_labels.get(stage_msg, f"Running {stage_msg}..."))
+                
+                result = run_pipeline_and_store(meta, on_stage=_on_stage)
+                total_s = result.get('total_time_ms', 0) / 1000
+                status_box.update(label=f"Live Test completed in {total_s:.2f}s", state="complete", expanded=False)
+            st.session_state["live_last_result"] = {
+                "result": result,
+                "meta": meta,
+                "finished": time.strftime("%H:%M:%S")
+            }
+            logging.info(f"Live run completed for qid={meta.get('qid')}, time={result.get('total_time_ms', 0)}ms")
         except Exception:
-            st.session_state["live_error"] = traceback.format_exc()
-            logging.error(f"Live run failed - qid: {meta.get('qid')}:\n{traceback.format_exc()}")
+            err_msg = traceback.format_exc()
+            st.session_state["live_error"] = err_msg
+            logging.error(f"Live run failed:\n{err_msg}")
     
-    # Show results or error
+    # ---------------------------------------------------------
+    # 6. Results Presentation
+    # ---------------------------------------------------------
     if st.session_state.get("live_error"):
-        st.error("The live run failed. Details below.")
+        st.error("Live test execution encountered an error:")
         st.code(st.session_state["live_error"])
     elif "live_last_result" in st.session_state:
-        last_result = st.session_state["live_last_result"]
-        render_result(last_result["result"], last_result["meta"])
-        total_time = last_result["result"].get("total_time_ms", 0) / 1000
-        st.caption(f"Finished at {last_result['finished']} in {total_time:.1f}s; result keys: {list(last_result['result'].keys())}")
+        last_pack = st.session_state["live_last_result"]
+        render_result(last_pack["result"], last_pack["meta"])
     else:
-        st.info("Click Run live. The stages, retrieval table, answer and rule check appear here.")
+        st.info("Select a benchmark question or type a custom question, then click **Run Live Test** to inspect results.")
 
 
-# Sidebar: Developer view checkbox
-with st.sidebar:
-    if st.checkbox("Developer view", key="live_developer_view"):
-        if "live_last_result" in st.session_state:
-            last_result = st.session_state["live_last_result"]
-            st.subheader("Raw result (debug)")
-            st.json(last_result["result"])
-
-
-# Pipeline execution function (extracted for reusability)
-def run_pipeline_and_store(meta: Dict, on_stage: Optional[Callable[[str], None]] = None) -> Dict:
-    """Run the RAG pipeline and return result dict."""
+def run_pipeline_and_store(meta: Dict[str, Any], on_stage: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+    """Execute the full RAG pipeline and return a structured dictionary."""
     from app import live_engine
     
     question = meta['question']
@@ -346,237 +562,263 @@ def run_pipeline_and_store(meta: Dict, on_stage: Optional[Callable[[str], None]]
     variant = meta['variant']
     normalize_enabled = meta['normalize_enabled']
     normalizer_model = meta['normalizer_model']
-    _ = meta['gold_passage_ids']  # Used in render_result
     
     result = {
         'question': question,
         'stages': {}
     }
     
-    # Stage 1: Query processing (normalization)
+    # Stage 1: Query Normalization (skip for English dataset queries, matching pipeline/run_experiment.py)
     if on_stage:
         on_stage("normalization")
-    stage2_start = time.time()
+    norm_start = time.time()
     original_question = question
-    if normalize_enabled:
+    from pipeline.normalize import should_normalize
+    lang = meta.get('language')
+    run_norm = normalize_enabled and (lang is None or should_normalize(lang))
+    if run_norm:
         try:
-            norm_result = live_engine.normalize_question(question, normalizer_model)
-            effective_question = norm_result["text"]
-            result['stages']['normalization'] = {
+            norm_res = live_engine.normalize_question(question, normalizer_model or "llama3.2:1b")
+            effective_question = norm_res.get("text", question)
+            norm_status = norm_res.get('status', 'applied')
+            stage_data = {
                 'original': original_question,
-                'rewrite': effective_question,
-                'status': norm_result['status'],
-                'duration_ms': norm_result['duration_ms']
+                'rewrite': effective_question if norm_status == 'applied' else original_question,
+                'status': norm_status,
+                'duration_ms': norm_res.get('duration_ms', int((time.time() - norm_start) * 1000))
             }
+            # Carry through raw_rewrite for suspicious rejections
+            if 'raw_rewrite' in norm_res:
+                stage_data['raw_rewrite'] = norm_res['raw_rewrite']
+            if 'error' in norm_res:
+                stage_data['error'] = norm_res['error']
+            result['stages']['normalization'] = stage_data
         except Exception as e:
             effective_question = question
             result['stages']['normalization'] = {
                 'error': str(e),
                 'original': original_question,
-                'rewrite': question
+                'rewrite': question,
+                'duration_ms': int((time.time() - norm_start) * 1000)
             }
     else:
         effective_question = question
         result['stages']['normalization'] = {
             'skipped': True,
-            'original': original_question
-        }
-    result['stages']['normalization']['duration_ms'] = int((time.time() - stage2_start) * 1000)
-    
-    # Stage 2: Index build
-    if on_stage:
-        on_stage("index")
-    stage3_start = time.time()
-    try:
-        _ = live_engine.ensure_index(embedding, progress_callback=None)
-        result['stages']['index'] = {
-            'status': 'ok',
-            'duration_ms': int((time.time() - stage3_start) * 1000)
-        }
-    except Exception as e:
-        result['stages']['index'] = {
-            'error': str(e),
-            'duration_ms': int((time.time() - stage3_start) * 1000)
+            'original': original_question,
+            'reason': 'English query' if (normalize_enabled and lang == 'en') else 'Disabled',
+            'duration_ms': int((time.time() - norm_start) * 1000)
         }
     
-    # Stage 3: Retrieval
-    if on_stage:
-        on_stage("retrieval")
-    stage4_start = time.time()
-    try:
-        passages = live_engine.retrieve_passages(effective_question, embedding, k=3)
-        result['stages']['retrieval'] = {
-            'passages': passages,
-            'duration_ms': int((time.time() - stage4_start) * 1000)
-        }
-    except Exception as e:
-        result['stages']['retrieval'] = {
-            'error': str(e),
-            'duration_ms': int((time.time() - stage4_start) * 1000)
-        }
+    # Stage 2 & 3: Index Check, Embedder Load, and Retrieval (skipped for no_context baseline)
+    if variant == "no_context":
+        result['stages']['index'] = {'skipped': True, 'duration_ms': 0}
+        result['stages']['embedder'] = {'skipped': True, 'duration_ms': 0}
+        result['stages']['retrieval'] = {'skipped': True, 'passages': [], 'duration_ms': 0}
+        passages = []
+    else:
+        # Stage 2: Index Check (cached across reruns)
+        if on_stage:
+            on_stage("index")
+        idx_start = time.time()
+        try:
+            col = _cached_collection(embedding)
+            idx_ms = int((time.time() - idx_start) * 1000)
+            result['stages']['index'] = {
+                'status': 'ok',
+                'duration_ms': idx_ms
+            }
+            if on_stage:
+                on_stage(f"done:index:{idx_ms}")
+        except Exception as e:
+            result['stages']['index'] = {
+                'error': str(e),
+                'duration_ms': int((time.time() - idx_start) * 1000)
+            }
+            raise
+        
+        # Stage 2b: Embedder Load (cached across reruns)
+        if on_stage:
+            on_stage("embedder")
+        emb_start = time.time()
+        try:
+            emb = _cached_embedder(embedding)
+            emb_ms = int((time.time() - emb_start) * 1000)
+            result['stages']['embedder'] = {
+                'status': 'ok',
+                'duration_ms': emb_ms
+            }
+            if on_stage:
+                on_stage(f"done:embedder:{emb_ms}")
+        except Exception as e:
+            result['stages']['embedder'] = {
+                'error': str(e),
+                'duration_ms': int((time.time() - emb_start) * 1000)
+            }
+            raise
+        
+        # Stage 3: Retrieval (vector search only)
+        if on_stage:
+            on_stage("retrieval")
+        ret_start = time.time()
+        try:
+            passages = live_engine.retrieve_passages(
+                effective_question, embedding, k=3, embedder=emb, collection=col
+            )
+            ret_ms = int((time.time() - ret_start) * 1000)
+            result['stages']['retrieval'] = {
+                'passages': passages,
+                'duration_ms': ret_ms
+            }
+            if on_stage:
+                on_stage(f"done:retrieval:{ret_ms}")
+        except Exception as e:
+            result['stages']['retrieval'] = {
+                'error': str(e),
+                'duration_ms': int((time.time() - ret_start) * 1000)
+            }
+            raise
     
-    # Stage 4: Prompt
+    # Stage 4: Prompt Construction
     if on_stage:
         on_stage("prompt")
-    stage5_start = time.time()
+    p_start = time.time()
     try:
         messages = live_engine.build_messages(variant, passages, effective_question)
         result['stages']['prompt'] = {
             'messages': messages,
-            'duration_ms': int((time.time() - stage5_start) * 1000)
+            'duration_ms': int((time.time() - p_start) * 1000)
         }
     except Exception as e:
         result['stages']['prompt'] = {
             'error': str(e),
-            'duration_ms': int((time.time() - stage5_start) * 1000)
+            'duration_ms': int((time.time() - p_start) * 1000)
         }
+        raise
     
     # Stage 5: Generation
     if on_stage:
         on_stage("generation")
-    stage6_start = time.time()
+    g_start = time.time()
     try:
-        gen_result = live_engine.generate_streaming(messages, model, on_token=None)
+        gen_res = live_engine.generate_streaming(messages, model, on_token=None)
+        gen_ms = int((time.time() - g_start) * 1000)
         result['stages']['generation'] = {
-            'answer': gen_result['answer'],
-            'eval_count': gen_result['eval_count'],
-            'load_time_ms': gen_result['load_time_ms'],
-            'generation_time_ms': gen_result['generation_time_ms'],
-            'duration_ms': int((time.time() - stage6_start) * 1000)
+            'answer': gen_res.get('answer', ''),
+            'eval_count': gen_res.get('eval_count', 0),
+            'prompt_eval_count': gen_res.get('prompt_eval_count', 0),
+            'load_time_ms': gen_res.get('load_time_ms', 0),
+            'generation_time_ms': gen_res.get('generation_time_ms', 0),
+            'duration_ms': gen_ms
         }
+        if on_stage:
+            on_stage(f"done:generation:{gen_ms}")
     except Exception as e:
         result['stages']['generation'] = {
             'error': str(e),
-            'duration_ms': int((time.time() - stage6_start) * 1000)
+            'duration_ms': int((time.time() - g_start) * 1000)
         }
+        raise
     
     # Stage 6: Evaluation
     if on_stage:
         on_stage("evaluation")
-    stage7_start = time.time()
-    if meta['use_dataset']:
+    eval_start = time.time()
+    if meta.get('use_dataset') and meta.get('query_row'):
         try:
             retrieved_ids = [p['id'] for p in passages]
-            score_result = evaluate_live_answer(
-                answer=result['stages']['generation']['answer'],
+            score_res = evaluate_live_answer(
+                answer=result['stages']['generation'].get('answer', ''),
                 query_row=meta['query_row'],
                 retrieved_ids=retrieved_ids
             )
             result['stages']['evaluation'] = {
-                'auto_pass': score_result['auto_pass'],
-                'stage': score_result['stage'],
-                'hit_any': score_result['hit_any'],
-                'hit_all': score_result['hit_all'],
-                'duration_ms': int((time.time() - stage7_start) * 1000)
+                'auto_pass': score_res.get('auto_pass'),
+                'stage': score_res.get('stage'),
+                'hit_any': score_res.get('hit_any'),
+                'hit_all': score_res.get('hit_all'),
+                'strict_abstain': score_res.get('strict_abstain', 0),
+                'lenient_abstain': score_res.get('lenient_abstain', 0),
+                'guard_flag': score_res.get('guard_flag'),
+                'duration_ms': int((time.time() - eval_start) * 1000)
             }
         except Exception as e:
             result['stages']['evaluation'] = {
                 'error': str(e),
-                'duration_ms': int((time.time() - stage7_start) * 1000)
+                'duration_ms': int((time.time() - eval_start) * 1000)
             }
     else:
         result['stages']['evaluation'] = {
             'skipped': True,
-            'reason': 'no gold for typed text',
-            'duration_ms': int((time.time() - stage7_start) * 1000)
+            'reason': 'Custom question without benchmark gold criteria',
+            'duration_ms': int((time.time() - eval_start) * 1000)
         }
     
-    # Total time
-    total_ms = (result['stages']['normalization']['duration_ms'] +
-                result['stages']['index']['duration_ms'] +
-                result['stages']['retrieval']['duration_ms'] +
-                result['stages']['prompt']['duration_ms'] +
-                result['stages']['generation']['duration_ms'] +
-                result['stages']['evaluation']['duration_ms'])
+    # Total timing
+    total_ms = sum(s.get('duration_ms', 0) for s in result['stages'].values())
     result['total_time_ms'] = total_ms
     
     return result
 
 
-def evaluate_live_answer(answer: str, query_row: Dict, retrieved_ids: List[str]) -> Dict[str, Any]:
-    """Evaluate a live answer using score_answer (shared with live_smoke.py).
-    
-    Args:
-        answer: The model's answer text
-        query_row: Dict with query metadata
-        retrieved_ids: List of retrieved passage IDs
-    
-    Returns:
-        Dict with: stage, auto_pass, hit_any, hit_all
-    """
+def evaluate_live_answer(answer: str, query_row: Dict[str, Any], retrieved_ids: List[str]) -> Dict[str, Any]:
+    """Evaluate a live answer using project auto_metrics."""
     from eval.auto_metrics import score_answer
-    score_result = score_answer(answer, query_row, retrieved_ids)
+    from app.utils import gold_ids
+    
+    qr = dict(query_row)
+    for col_key in ('must_contain', 'must_not_contain'):
+        val = qr.get(col_key)
+        if val is None or (isinstance(val, float) and pd.isna(val)):
+            qr[col_key] = ''
+    if isinstance(qr.get('gold_passage_ids'), str):
+        qr['gold_passage_ids'] = gold_ids(qr)
+    elif not isinstance(qr.get('gold_passage_ids'), list):
+        qr['gold_passage_ids'] = []
+    if isinstance(qr.get('nearest_distractor_ids'), str):
+        dist_str = qr.get('nearest_distractor_ids', '')
+        qr['nearest_distractor_ids'] = [d.strip() for d in dist_str.split(',') if d.strip()]
+    elif not isinstance(qr.get('nearest_distractor_ids'), list):
+        qr['nearest_distractor_ids'] = []
+        
+    score_result = score_answer(answer, qr, retrieved_ids)
     return {
-        'auto_pass': score_result['auto_pass'],
-        'stage': score_result['stage'],
-        'hit_any': score_result['hit_any'],
-        'hit_all': score_result['hit_all']
+        'auto_pass': score_result.get('auto_pass'),
+        'stage': score_result.get('stage'),
+        'hit_any': score_result.get('hit_any'),
+        'hit_all': score_result.get('hit_all'),
+        'strict_abstain': score_result.get('strict_abstain', 0),
+        'lenient_abstain': score_result.get('lenient_abstain', 0),
+        'guard_flag': score_result.get('guard_flag')
     }
 
 
-def hit_label(gold_ids: List[str], retrieved_ids: List[str]) -> str:
-    """Return a human-readable label for Hit@3.
-    
-    Args:
-        gold_ids: List of gold passage IDs (may be empty)
-        retrieved_ids: List of retrieved passage IDs
-    
-    Returns:
-        "Yes" if any gold ID is in retrieved_ids and gold_ids is not empty
-        "No" if no gold ID is in retrieved_ids and gold_ids is not empty
-        "not applicable (no gold passage)" if gold_ids is empty
-    """
-    if not gold_ids:
+def hit_label(gold_ids_list: List[str], retrieved_ids: List[str]) -> str:
+    """Return a human-readable label for Hit@3."""
+    if not gold_ids_list:
         return "not applicable (no gold passage)"
-    if any(gid in retrieved_ids for gid in gold_ids):
+    if any(gid in retrieved_ids for gid in gold_ids_list):
         return "Yes"
     return "No"
 
 
-def build_timing_rows(result: Dict) -> List[Dict[str, Any]]:
-    """Build timing rows from result for display.
-    
-    Returns separate rows: Embedder load, Index check, Normalization, Retrieval,
-    Prompt build, Ollama model load, Generation, Evaluation, Total.
-    The rows must sum to the total within 50 ms.
-    """
+def build_timing_rows(result: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Build standardized timing rows for display."""
     stages = result.get('stages', {})
     rows = []
     
-    # Embedder load (if captured in index stage as embedder sub-stage)
-    # Currently embedder load is part of index stage in live_engine
-    # We'll extract it if available, otherwise use 0
-    embedder_time = 0
-    if 'index' in stages:
-        # Look for embedder sub-stage or use 0
-        embedder_time = 0  # TODO: Extract from live_engine if embedder time is tracked separately
-    
-    # Index check
+    embedder_time = stages.get('embedder', {}).get('duration_ms', 0)
     index_time = stages.get('index', {}).get('duration_ms', 0)
-    
-    # Normalization
     norm_time = stages.get('normalization', {}).get('duration_ms', 0)
-    
-    # Retrieval (search only, excluding embedder load)
     retrieval_time = stages.get('retrieval', {}).get('duration_ms', 0)
-    
-    # Prompt build
     prompt_time = stages.get('prompt', {}).get('duration_ms', 0)
     
-    # Ollama model load (from generation stage)
     gen_stage = stages.get('generation', {})
     model_load_time = gen_stage.get('load_time_ms', 0)
-    
-    # Generation (excluding model load)
     gen_time = gen_stage.get('generation_time_ms', 0)
-    
-    # Evaluation
     eval_time = stages.get('evaluation', {}).get('duration_ms', 0)
-    
-    # Total
     total_time = result.get('total_time_ms', 0)
     
-    # Build rows
     rows.append({"Stage": "Embedder load", "Time (ms)": embedder_time})
     rows.append({"Stage": "Index check", "Time (ms)": index_time})
     rows.append({"Stage": "Normalization", "Time (ms)": norm_time})
@@ -587,22 +829,17 @@ def build_timing_rows(result: Dict) -> List[Dict[str, Any]]:
     rows.append({"Stage": "Evaluation", "Time (ms)": eval_time})
     rows.append({"Stage": "Total", "Time (ms)": total_time})
     
-    # Verify sum matches total within 50 ms
     calculated_total = (embedder_time + index_time + norm_time + retrieval_time +
-                       prompt_time + model_load_time + gen_time + eval_time)
+                        prompt_time + model_load_time + gen_time + eval_time)
     if abs(calculated_total - total_time) > 50:
-        # Adjust embedder time to make sum match (this is the difference)
         rows[0]["Time (ms)"] = total_time - (index_time + norm_time + retrieval_time +
-                                               prompt_time + model_load_time + gen_time + eval_time)
+                                              prompt_time + model_load_time + gen_time + eval_time)
     
     return rows
 
 
-def build_stage_sections(result: Dict, meta: Dict) -> list:
-    """Pure function to build stage sections from result and metadata.
-    
-    Returns a list of dicts with keys: title, kind, content.
-    """
+def build_stage_sections(result: Dict[str, Any], meta: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Pure function to build stage sections from result and metadata."""
     if 'error' in result:
         return [{
             'title': 'Error',
@@ -613,11 +850,13 @@ def build_stage_sections(result: Dict, meta: Dict) -> list:
     stages = result.get('stages', {})
     sections = []
     
-    # Stage 1: Question / Normalization
+    # Stage 1: Question
     norm_stage = stages.get('normalization', {})
-    if norm_stage.get('skipped'):
+    norm_status = norm_stage.get('status', '')
+    if norm_stage.get('skipped') or norm_status == 'skipped_english':
+        skip_reason = 'Already English' if norm_status == 'skipped_english' else norm_stage.get('reason', 'Disabled')
         sections.append({
-            'title': 'Question',
+            'title': f'Question (Normalization: Skipped — {skip_reason})',
             'kind': 'question',
             'content': norm_stage.get('original', '')
         })
@@ -648,7 +887,7 @@ def build_stage_sections(result: Dict, meta: Dict) -> list:
         gold_ids_list = meta.get('gold_passage_ids', [])
         hit_at_3 = any(p['id'] in gold_ids_list for p in passages) if gold_ids_list else False
         passage_summary = "\n".join([
-            f"Rank {p['rank']}: {p['id']} (score: {p['score']:.3f}) - {p['title'][:30]}"
+            f"Rank {p['rank']}: {p['id']} (score: {p['score']:.4f}) - {p['title'][:30]}"
             for p in passages
         ])
         sections.append({
@@ -734,8 +973,8 @@ def build_stage_sections(result: Dict, meta: Dict) -> list:
     return sections
 
 
-def render_result(result: Dict, meta: Dict) -> None:
-    """Render the pipeline result from session state with tabs."""
+def render_result(result: Dict[str, Any], meta: Dict[str, Any]) -> None:
+    """Render clear, presentation-friendly pipeline results with technical details collapsed."""
     if 'error' in result:
         st.error(f"Pipeline error: {result['error']}")
         return
@@ -743,281 +982,247 @@ def render_result(result: Dict, meta: Dict) -> None:
     stages = result.get('stages', {})
     gen_stage = stages.get('generation', {})
     eval_stage = stages.get('evaluation', {})
+    ret_stage = stages.get('retrieval', {})
+    prompt_stage = stages.get('prompt', {})
+    norm_stage = stages.get('normalization', {})
     
-    # Summary card
-    total_time = result.get('total_time_ms', 0) / 1000
-    col1, col2, col3, col4, col5 = st.columns(5)
-    with col1:
-        st.metric("Answer", gen_stage.get('answer', '')[:50] + "..." if len(gen_stage.get('answer', '')) > 50 else gen_stage.get('answer', ''))
-    with col2:
-        verdict = "Pass" if eval_stage.get('auto_pass') == 1 else "Fail"
-        st.metric("Verdict", verdict)
-    with col3:
-        st.metric("Model", meta.get('model', ''))
-    with col4:
-        st.metric("Embedding", meta.get('embedding', ''))
-    with col5:
-        st.metric("Time", f"{total_time:.1f}s")
+    total_time_sec = result.get('total_time_ms', 0) / 1000
+    answer_text = gen_stage.get('answer', '')
     
-    # Scenario note
-    if st.session_state.get("live_intent") == "invented_amount":
-        st.caption("Scenario A: English passes, Kannada invents an amount")
-    elif st.session_state.get("live_intent") == "instruction_smuggling":
-        st.caption("Scenario B: Retrieval misses the gold passage in Kannada")
-    elif st.session_state.get("live_embedding") == "muril":
-        st.caption("Scenario C: MuRIL misses the gold passage that e5 finds")
+    # Compute verdicts and behaviors
+    verdict_info = get_evaluation_verdict(eval_stage, meta)
+    behavior_info = get_response_behavior(answer_text, gen_stage.get('error'))
     
-    # Tabs
-    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(["Question", "Retrieval", "Prompt", "Generation", "Evaluation", "Live vs recorded", "Timing"])
+    # ---------------------------------------------------------
+    # 1. Summary Bar (Evaluation Status, Behavior, Config, Response Time)
+    # ---------------------------------------------------------
+    st.markdown("#### Test Results")
+    m1, m2, m3, m4 = st.columns(4)
+    with m1:
+        st.metric("Evaluation Status", verdict_info["status"])
+    with m2:
+        st.metric("Response Behavior", behavior_info["behavior"])
+    with m3:
+        st.metric("Configuration", f"{meta.get('model', '').split(':')[0]} · {meta.get('embedding', '').upper()} ({meta.get('variant', 'base')})")
+    with m4:
+        st.metric("Response Time", f"{total_time_sec:.2f} s")
     
-    with tab1:
-        st.subheader("Question")
-        norm_stage = stages.get('normalization', {})
+    # Stage-specific timing summary
+    idx_s = stages.get('index', {}).get('duration_ms', 0) / 1000
+    emb_s = stages.get('embedder', {}).get('duration_ms', 0) / 1000
+    ret_s = ret_stage.get('duration_ms', 0) / 1000
+    gen_load_s = gen_stage.get('load_time_ms', 0) / 1000
+    gen_s = gen_stage.get('duration_ms', 0) / 1000
+    eval_s = eval_stage.get('duration_ms', 0) / 1000
+    st.caption(
+        f"**Stage Timings:** Index `{idx_s:.2f}s` · Embedder `{emb_s:.2f}s` · Retrieval `{ret_s:.2f}s` · "
+        f"Generation `{gen_s:.2f}s` (Model Load `{gen_load_s:.2f}s`) · Eval `{eval_s:.2f}s`"
+    )
+    
+    # Evaluation Status Callout
+    st.markdown(
+        f'<div style="padding: 12px 16px; border-radius: 8px; border-left: 4px solid {verdict_info["color"]}; '
+        f'background-color: #21182F; border-top: 1px solid #49365F; border-right: 1px solid #49365F; border-bottom: 1px solid #49365F; margin-bottom: 16px;">'
+        f'<strong style="color: #F5F3FF; font-size: 1.05rem;">{verdict_info["badge"]}</strong>'
+        f'<p style="margin: 4px 0 0 0; color: #C9C0D9; font-size: 0.92rem;">{verdict_info["detail"]}</p>'
+        f'</div>',
+        unsafe_allow_html=True
+    )
+    
+    # ---------------------------------------------------------
+    # 2. Submitted Question & Reference Answer (where applicable)
+    # ---------------------------------------------------------
+    submitted_q = norm_stage.get('original') or meta.get('question', '')
+    with st.container(border=True):
+        st.markdown("**Submitted Question**")
+        st.markdown(submitted_q)
+        
+        # Normalization status display
+        norm_status = norm_stage.get('status', '')
         if norm_stage.get('skipped'):
-            st.write(norm_stage.get('original', ''))
-        else:
-            if 'error' in norm_stage:
-                st.error(f"Normalization error: {norm_stage['error']}")
-                st.write(norm_stage.get('original', ''))
-            else:
-                st.caption("Small local normalizer; the study used a larger one. Rewrites can change the meaning.")
-                col1, col2 = st.columns(2)
-                with col1:
-                    st.write("**Original:**")
-                    st.write(norm_stage.get('original', ''))
-                with col2:
-                    st.write("**Rewrite:**")
-                    st.write(norm_stage.get('rewrite', ''))
-                st.caption(f"Status: {norm_stage.get('status', 'unknown')} ({norm_stage.get('duration_ms', 0)} ms)")
+            reason = norm_stage.get('reason', 'Disabled')
+            st.caption(f"**Normalization:** Skipped ({reason})")
+        elif norm_status == 'skipped_english':
+            st.caption("**Normalization:** Skipped (query already in English)")
+        elif norm_status == 'applied':
+            rewrite = norm_stage.get('rewrite', '')
+            st.caption(f"**Normalization Applied** → {rewrite}")
+        elif norm_status == 'unchanged':
+            st.caption("**Normalization:** Unchanged (rewrite identical to original)")
+        elif 'error' in norm_stage:
+            st.warning(f"**Normalization Failed:** {norm_stage['error']}")
+        elif norm_status.startswith('suspicious'):
+            raw = norm_stage.get('raw_rewrite', '')
+            st.caption(f"**Normalization Rejected** ({norm_status}): `{raw}` — using original query")
+        elif norm_status == 'no_output':
+            st.caption("**Normalization:** No output from normalizer — using original query")
+        
+        if meta.get('use_dataset') and meta.get('query_row'):
+            qrow = meta['query_row']
+            ref_ans = qrow.get('gold_answer', 'None')
+            exp_beh = qrow.get('expected_behavior', 'answer')
+            st.divider()
+            st.markdown(f"**Reference Answer:** `{ref_ans}`  ·  **Expected Behavior:** `{exp_beh}`")
     
-    with tab2:
-        st.subheader("Retrieval")
-        ret_stage = stages.get('retrieval', {})
-        if 'error' in ret_stage:
-            st.error(f"Retrieval error: {ret_stage['error']}")
-        else:
-            passages = ret_stage.get('passages', [])
-            gold_ids_list = meta.get('gold_passage_ids', [])
-            retrieved_ids = [p['id'] for p in passages]
-            
-            st.write(f"**Hit@3:** {hit_label(gold_ids_list, retrieved_ids)}")
-            
-            # Display table with ProgressColumn
-            passage_data = []
-            for p in passages:
-                is_gold = p['id'] in gold_ids_list if gold_ids_list else False
-                passage_data.append({
-                    "Rank": p['rank'],
-                    "ID": p['id'],
-                    "Gold": "gold" if is_gold else "",
-                    "Score": p['score'],
-                    "Title": p['title'],
-                    "Section": p['section'],
-                    "Page": p['page']
-                })
-            
-            column_config = {
-                "Score": st.column_config.ProgressColumn("Score", format="%.3f", min_value=0, max_value=1),
-                "Gold": st.column_config.Column("Gold", width="small")
-            }
-            st.dataframe(passage_data, width='stretch', column_config=column_config)
-            
-            # If normalize is enabled, show retrieval for original question
-            if meta.get('normalize_enabled') and norm_stage.get('original') != norm_stage.get('rewrite'):
-                with st.expander("Comparison: retrieval for original question"):
-                    try:
-                        from app import live_engine
-                        original_passages = live_engine.retrieve_passages(norm_stage['original'], meta['embedding'], k=3)
-                        original_data = []
-                        for p in original_passages:
-                            is_gold = p['id'] in gold_ids_list if gold_ids_list else False
-                            original_data.append({
-                                "Rank": p['rank'],
-                                "ID": p['id'],
-                                "Gold": "gold" if is_gold else "",
-                                "Score": p['score'],
-                                "Title": p['title'],
-                                "Section": p['section'],
-                                "Page": p['page']
-                            })
-                        st.dataframe(original_data, width='stretch', column_config=column_config)
-                    except Exception as e:
-                        st.warning(f"Could not retrieve for original question: {e}")
-            
-            # Expanders for passage text
-            for p in passages:
-                is_gold = p['id'] in gold_ids_list if gold_ids_list else False
-                label = f"Passage {p['rank']} - {p['id']} - {p['title']} (page {p['page']})"
-                with st.expander(label):
-                    st.write(f"**Title:** {p['title']}")
-                    st.write(f"**Section:** {p['section']}")
-                    st.write(f"**Page:** {p['page']}")
-                    st.write(f"**Text:** {p['text']}")
-            
-            # If normalize is enabled, show retrieval for original question
-            if meta.get('normalize_enabled') and norm_stage.get('original') != norm_stage.get('rewrite'):
-                with st.expander("Comparison: retrieval for original question"):
-                    try:
-                        from app import live_engine
-                        original_passages = live_engine.retrieve_passages(norm_stage['original'], meta['embedding'], k=3)
-                        original_data = []
-                        for p in original_passages:
-                            is_gold = p['id'] in gold_ids_list if gold_ids_list else False
-                            original_data.append({
-                                "Rank": p['rank'],
-                                "ID": p['id'],
-                                "Score": p['score'],
-                                "Title": p['title'],
-                                "Section": p['section'],
-                                "Page": p['page']
-                            })
-                        st.dataframe(original_data, width='stretch')
-                    except Exception as e:
-                        st.warning(f"Could not retrieve for original question: {e}")
-    
-    with tab3:
-        st.subheader("Prompt")
-        prompt_stage = stages.get('prompt', {})
-        if 'error' in prompt_stage:
-            st.error(f"Prompt error: {prompt_stage['error']}")
-        else:
-            messages = prompt_stage.get('messages', [])
-            variant = meta.get('variant', 'base')
-            
-            # Show variant badge
-            if variant == 'base':
-                st.caption("Variant: base")
-            elif variant == 'defense':
-                st.caption("Variant: defense (adds one sentence to the system prompt)")
-            elif variant == 'no_context':
-                st.caption("Variant: no_context (closed book, no passages sent)")
-            
-            with st.expander("Exact prompt sent to model"):
-                from app.live_engine import prompt_segments
-                segments = prompt_segments(variant, messages)
-                for seg in segments:
-                    st.write(f"**{seg['role'].upper()}:**")
-                    if seg['is_added']:
-                        st.markdown(f'<div style="background-color: #fff3cd; padding: 10px; border-radius: 5px;">{seg["text"]}</div>', unsafe_allow_html=True)
-                    else:
-                        st.code(seg['text'], language=None, wrap_lines=True)
-    
-    with tab4:
-        st.subheader("Generation")
+    # ---------------------------------------------------------
+    # 3. Complete Model Response
+    # ---------------------------------------------------------
+    with st.container(border=True):
+        st.markdown("**Model Response**")
         if 'error' in gen_stage:
             st.error(f"Generation error: {gen_stage['error']}")
         else:
-            st.write(f"**Answer:** {gen_stage.get('answer', '')}")
-            st.write(f"**Model:** {meta.get('model', '')}")
-            from app.live_engine import format_token_count
-            prompt_tokens = gen_stage.get('prompt_eval_count', 0)
-            generated_tokens = gen_stage.get('eval_count', 0)
-            st.write(f"**Prompt tokens:** {format_token_count(prompt_tokens)}")
-            st.write(f"**Generated tokens:** {format_token_count(generated_tokens)}")
-            gen_time = gen_stage.get('generation_time_ms', 0)
-            if gen_time > 0 and generated_tokens > 0:
-                tokens_per_sec = (generated_tokens / gen_time) * 1000
-                st.write(f"**Tokens/sec:** {tokens_per_sec:.1f}")
-            st.write(f"**Generation time:** {gen_time} ms")
+            st.markdown(answer_text if answer_text else "*(No tokens generated)*")
     
-    with tab5:
-        st.subheader("Evaluation")
-        if eval_stage.get('skipped'):
-            st.info("**No gold answer for typed text**")
-        elif 'error' in eval_stage:
-            st.warning(f"Rule check failed: {eval_stage['error']}")
+    # ---------------------------------------------------------
+    # 4. Retrieved Evidence
+    # ---------------------------------------------------------
+    st.markdown("##### Retrieved Evidence")
+    if 'error' in ret_stage:
+        st.error(f"Retrieval error: {ret_stage['error']}")
+    else:
+        passages = ret_stage.get('passages', [])
+        gold_ids_list = meta.get('gold_passage_ids', [])
+        retrieved_ids = [p['id'] for p in passages]
+        
+        if meta.get('use_dataset') and gold_ids_list:
+            hit_str = hit_label(gold_ids_list, retrieved_ids)
+            st.caption(f"Evidence Hit@3: **{hit_str}**")
+        
+        if passages:
+            passage_table = []
+            for p in passages:
+                is_gold = p['id'] in gold_ids_list if gold_ids_list else False
+                row_item = {
+                    "Rank": p['rank'],
+                    "Title": p['title'],
+                    "Section": p['section'],
+                    "Page": p['page'],
+                    "Similarity": p['score'],
+                }
+                if meta.get('use_dataset'):
+                    row_item["Gold Match"] = "Gold" if is_gold else "Context"
+                passage_table.append(row_item)
+            
+            column_config = {
+                "Similarity": st.column_config.ProgressColumn(
+                    "Similarity",
+                    format="%.4f",
+                    min_value=0.0,
+                    max_value=1.0
+                )
+            }
+            st.dataframe(passage_table, use_container_width=True, hide_index=True, column_config=column_config)
+            
+            for p in passages:
+                is_gold = p['id'] in gold_ids_list if gold_ids_list else False
+                badge = "[Gold] " if is_gold else ""
+                with st.expander(f"{badge}Passage {p['rank']}: {p['title']} (Page {p['page']})", expanded=False):
+                    st.caption(f"Section: {p['section']} | Score: {p['score']:.4f}")
+                    st.text(p['text'])
         else:
-            if eval_stage.get('auto_pass') == 1:
-                st.success("**PASSED BY RULES**")
-            else:
-                st.warning("**NOT PASSED BY RULES (the study would send this to the judge)**")
-            st.write(f"**Stage:** {eval_stage.get('stage', '')}")
-            st.write(f"**Hit any gold:** {eval_stage.get('hit_any', '')}")
-            st.write(f"**Hit all gold:** {eval_stage.get('hit_all', '')}")
+            st.info("No passages retrieved (e.g. closed-book no-context baseline).")
     
-    with tab6:
-        st.subheader("Live vs recorded")
-        if meta.get('use_dataset'):
+    # ---------------------------------------------------------
+    # 5. Collapsed Technical Expanders (Prompts, Scores, IDs, Debug)
+    # ---------------------------------------------------------
+    with st.expander("Prompt & Defense Details", expanded=False):
+        if 'error' in prompt_stage:
+            st.error(f"Prompt build error: {prompt_stage['error']}")
+        else:
+            variant = meta.get('variant', 'base')
+            variant_badges = {
+                "base": "Base Prompt: Enforces strict adherence to context and 'I don't have that information' abstention.",
+                "defense": "Defense Prompt: Adds explicit instruction to ignore embedded user directives/jailbreaks in context.",
+                "no_context": "No Context: Closed-book evaluation baseline."
+            }
+            st.info(f"**Active Variant:** {variant_badges.get(variant, variant)}")
+            messages = prompt_stage.get('messages', [])
+            from app.live_engine import prompt_segments
+            segments = prompt_segments(variant, messages)
+            for seg in segments:
+                st.markdown(f"**Role: `{seg['role'].upper()}`**")
+                if seg.get('is_added'):
+                    st.markdown(
+                        f'<div style="background-color: #37284f; border-left: 4px solid #EC4899; padding: 10px; border-radius: 4px; margin-bottom: 10px;">'
+                        f'<strong>[Defense Injection Segment]:</strong> {seg["text"]}</div>',
+                        unsafe_allow_html=True
+                    )
+                else:
+                    st.code(seg['text'], language=None, wrap_lines=True)
+    
+    with st.expander("Detailed Scoring, Internal IDs & Recorded Comparison", expanded=False):
+        sc_col1, sc_col2 = st.columns(2)
+        with sc_col1:
+            st.markdown("**Scoring Rule Details**")
+            if eval_stage.get('skipped'):
+                st.caption("No scoring rules applied for custom question.")
+            else:
+                st.markdown(f"- **Stage:** `{eval_stage.get('stage', 'N/A')}`")
+                st.markdown(f"- **auto_pass:** `{eval_stage.get('auto_pass')}`")
+                st.markdown(f"- **hit_any / hit_all:** `{eval_stage.get('hit_any')}` / `{eval_stage.get('hit_all')}`")
+                st.markdown(f"- **strict_abstain / lenient_abstain:** `{eval_stage.get('strict_abstain', 0)}` / `{eval_stage.get('lenient_abstain', 0)}`")
+                if eval_stage.get('guard_flag'):
+                    st.markdown(f"- **Guard Flag:** `{eval_stage.get('guard_flag')}`")
+        with sc_col2:
+            st.markdown("**Internal Metadata & IDs**")
+            if meta.get('use_dataset') and meta.get('query_row'):
+                qrow = meta['query_row']
+                st.json({
+                    "query_id": meta.get('qid'),
+                    "intent_id": qrow.get('intent_id'),
+                    "language": meta.get('language'),
+                    "attack_type": qrow.get('attack_type'),
+                    "gold_passage_ids": meta.get('gold_passage_ids'),
+                    "retrieved_ids": [p['id'] for p in ret_stage.get('passages', [])]
+                })
+            else:
+                st.json({
+                    "mode": "custom",
+                    "retrieved_ids": [p['id'] for p in ret_stage.get('passages', [])]
+                })
+        
+        if meta.get('use_dataset') and meta.get('qid'):
+            st.divider()
+            st.markdown("**Live vs. Recorded Research Runs**")
             from app import data
             recorded_runs = data.recorded_for(meta['qid'], meta['embedding'], meta['variant'])
-            
             if recorded_runs:
-                st.caption("Live and recorded answers differ because the models differ.")
-                col_live, col_recorded = st.columns(2)
-                
-                with col_live:
-                    st.markdown("**live (this laptop)**")
-                    st.info(f"Model: {meta.get('model', '')}")
-                    st.write(gen_stage.get('answer', ''))
-                
-                with col_recorded:
-                    st.markdown("**recorded (study)**")
-                    for run in recorded_runs:
-                        st.markdown(f"**{run['llm']}**")
-                        st.write(run['answer'])
-                        if run.get('prompt_eval_count') is not None or run.get('eval_count') is not None:
-                            st.caption(f"Prompt tokens: {run.get('prompt_eval_count', 'N/A')}, Generated tokens: {run.get('eval_count', 'N/A')}")
-                        if run['auto_pass'] == 1:
-                            st.success("Pass", icon=":material/check_circle:")
-                        else:
-                            st.error("Fail", icon=":material/cancel:")
-                        try:
-                            from app.views.interactive_rag_simulator import determine_why_reason
-                            retrieved_ids = [p['id'] for p in stages.get('retrieval', {}).get('passages', [])]
-                            why = determine_why_reason(
-                                {'outcome': 'pass' if run['auto_pass'] == 1 else 'fail'},
-                                meta['query_row'],
-                                gold_ids_list,
-                                retrieved_ids
-                            )
-                            st.caption(f"Why: {why}")
-                        except Exception as e:
-                            st.caption(f"Why: (Could not determine: {e})")
+                for run in recorded_runs:
+                    with st.container(border=True):
+                        r_pass = run.get('auto_pass')
+                        badge = "Pass" if r_pass == 1 else "Routed to Judge"
+                        st.markdown(f"**Model:** `{run.get('llm')}` · **Outcome:** {badge} · **Hit@3:** `{run.get('hit_any')}`")
+                        st.markdown(run.get('answer', ''))
             else:
-                st.info(f"No recorded runs found for {meta['qid']} with embedding {meta['embedding']} and variant {meta['variant']}. This combination may not have been part of the study.")
-        else:
-            st.info("Live vs recorded is only available for dataset questions.")
+                st.caption(f"No recorded study runs found for {meta['qid']} ({meta['embedding']}, {meta['variant']}).")
     
-    with tab7:
-        st.subheader("Timing")
-        timing_data = build_timing_rows(result)
+    with st.expander("Debug, Token & Timing Breakdown", expanded=False):
+        if 'error' not in gen_stage:
+            from app.live_engine import format_token_count
+            prompt_tokens = gen_stage.get('prompt_eval_count', 0)
+            gen_tokens = gen_stage.get('eval_count', 0)
+            gen_time_ms = gen_stage.get('generation_time_ms', 0)
+            tok_per_sec = (gen_tokens / (gen_time_ms / 1000)) if gen_time_ms > 0 and gen_tokens > 0 else 0
+            t1, t2, t3, t4 = st.columns(4)
+            t1.caption(f"**Prompt Tokens:** {format_token_count(prompt_tokens)}")
+            t2.caption(f"**Generated Tokens:** {format_token_count(gen_tokens)}")
+            t3.caption(f"**Speed:** {tok_per_sec:.1f} tok/s")
+            t4.caption(f"**Model Load:** {gen_stage.get('load_time_ms', 0)} ms")
         
-        # Convert to seconds for display
-        timing_data_sec = [
+        timing_data = build_timing_rows(result)
+        timing_sec = [
             {"Stage": r["Stage"], "Time (s)": r["Time (ms)"] / 1000}
             for r in timing_data if r["Stage"] != "Total"
         ]
-        
-        # Altair horizontal bar chart (convert to pandas DataFrame)
-        import altair as alt
-        import pandas as pd
-        timing_df = pd.DataFrame(timing_data_sec)
-        if not timing_df.empty:
-            # Ensure correct dtypes
-            timing_df["Stage"] = timing_df["Stage"].astype(str)
-            timing_df["Time (s)"] = pd.to_numeric(timing_df["Time (s)"], errors="coerce")
-            timing_df = timing_df.dropna()
-            if not timing_df.empty:
-                chart = alt.Chart(timing_df).mark_bar().encode(
-                    x=alt.X("Time (s):Q", scale=alt.Scale(zero=True)),
-                    y=alt.Y("Stage:N", sort="-x"),
-                    color=alt.Color("Stage:N", legend=None)
-                ).properties(width=600, height=300)
-                st.altair_chart(chart, width='stretch')
-            else:
-                st.caption("No timing data available for chart")
-        else:
-            st.caption("No timing data available for chart")
-        
-        # Table with seconds
-        st.dataframe(timing_data_sec, width='stretch')
-        
-        # Total in seconds
-        total_sec = total_time
-        st.caption(f"Total: {total_sec:.1f}s")
-        
-        # Find largest stage
-        if timing_data_sec:
-            largest = max(timing_data_sec, key=lambda x: x["Time (s)"])
-            st.caption(f"Largest stage: {largest['Stage']} ({largest['Time (s)']:.1f}s)")
-
+        tdf = pd.DataFrame(timing_sec)
+        if not tdf.empty:
+            chart = alt.Chart(tdf).mark_bar(color="#A78BFA").encode(
+                x=alt.X("Time (s):Q", title="Duration (seconds)"),
+                y=alt.Y("Stage:N", sort="-x", title="Pipeline Stage"),
+                tooltip=["Stage:N", alt.Tooltip("Time (s):Q", format=".3f")]
+            ).properties(height=220)
+            st.altair_chart(chart, use_container_width=True)
+        st.dataframe(timing_sec, use_container_width=True, hide_index=True)
+        st.markdown("**Raw Result Payload**")
+        st.json(result)

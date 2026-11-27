@@ -1,5 +1,7 @@
-"""Streamlit app for the multilingual RAG red-teaming study."""
+"""Streamlit app for the multilingual RAG red-teaming research study."""
+import base64
 import sys
+import subprocess
 from pathlib import Path
 
 # Add project root to sys.path (streamlit run only adds app/ to path)
@@ -15,510 +17,375 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Ambient Animated Futuristic Dark Background & Theme
-st.markdown("""
-<div class="cyber-ambient-bg" aria-hidden="true">
-    <div class="bg-glow-mesh"></div>
-    <div class="bg-ribbon bg-ribbon-1"></div>
-    <div class="bg-ribbon bg-ribbon-2"></div>
-    <div class="bg-ribbon bg-ribbon-3"></div>
-    <div class="bg-ribbon bg-ribbon-4"></div>
-    <div class="bg-grain"></div>
-</div>
+def _load_bg_data_uri() -> str:
+    bg_path = Path(__file__).resolve().parent / "assets" / "bg_wave.jpg"
+    if not bg_path.exists():
+        return ""
+    encoded = base64.b64encode(bg_path.read_bytes()).decode("ascii")
+    return f"data:image/jpeg;base64,{encoded}"
 
+
+_BG_DATA_URI = _load_bg_data_uri()
+_BG_IMAGE_CSS = f'url("{_BG_DATA_URI}")' if _BG_DATA_URI else "none"
+
+# Global Dark Purple/Black Theme with Subtle Neon Pink/Purple Wave Background
+st.markdown("""
 <style>
 /* ==========================================================================
    Base Background & Atmospheric Canvas
+   Palette:
+     Main background:    #100E1C
+     Sidebar:            #100C1D
+     Content cards:      #211C30
+     Card borders:       #49365F
+     Primary accent:     #A78BFA
+     Secondary accent:   #EC4899
+     Primary text:       #F5F3FF
+     Secondary text:     #B8B0CA
    ========================================================================== */
-.stApp {
-    background-color: #080B18 !important;
-    color: #E6E9F2;
-}
-
+.stApp,
 [data-testid="stAppViewContainer"] {
+    background-color: #100E1C !important;
+    background-image:
+        linear-gradient(rgba(16, 14, 28, 0.72), rgba(8, 5, 16, 0.78)),
+        __BG_IMAGE_CSS__ !important;
+    background-size: cover !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    background-attachment: fixed !important;
+    color: #F5F3FF !important;
+}
+
+[data-testid="stAppViewContainer"] > .main {
     background: transparent !important;
-    position: relative;
-    z-index: 1;
-}
-
-/* Zero-height host container for the fixed ambient background */
-[data-testid="stElementContainer"]:has(.cyber-ambient-bg) {
-    position: absolute;
-    height: 0;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-}
-
-.cyber-ambient-bg {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100vw;
-    height: 100vh;
-    overflow: hidden;
-    pointer-events: none !important;
-    user-select: none;
-    z-index: 0;
-    background-color: #080B18;
-    background-image: 
-        radial-gradient(ellipse 90% 60% at 50% -15%, rgba(59, 40, 116, 0.45) 0%, transparent 70%),
-        radial-gradient(circle 700px at 85% 25%, rgba(155, 92, 255, 0.16) 0%, transparent 60%),
-        radial-gradient(circle 600px at 15% 75%, rgba(240, 91, 190, 0.13) 0%, transparent 55%),
-        linear-gradient(180deg, #0a0d20 0%, #080B18 55%, #05060e 100%);
 }
 
 /* ==========================================================================
-   Abstract Flowing Light Ribbons & Ambient Glow
-   ========================================================================== */
-.bg-glow-mesh {
-    position: absolute;
-    inset: -20%;
-    width: 140%;
-    height: 140%;
-    pointer-events: none;
-    background: 
-        radial-gradient(ellipse 45% 35% at 20% 30%, rgba(155, 92, 255, 0.18) 0%, transparent 70%),
-        radial-gradient(ellipse 40% 40% at 75% 65%, rgba(240, 91, 190, 0.15) 0%, transparent 65%),
-        radial-gradient(ellipse 35% 30% at 65% 20%, rgba(79, 70, 229, 0.18) 0%, transparent 60%),
-        radial-gradient(ellipse 30% 35% at 40% 85%, rgba(155, 92, 255, 0.12) 0%, transparent 60%);
-    filter: blur(55px);
-    animation: meshPulse 22s ease-in-out infinite alternate;
-    will-change: transform, opacity;
-}
-
-/* Ribbon 1: Primary Grand Arch (Sweeping luminous curve inspired by reference) */
-.bg-ribbon-1 {
-    position: absolute;
-    width: 700px;
-    height: 1250px;
-    right: 22%;
-    bottom: -320px;
-    pointer-events: none;
-    border-radius: 50% 50% 40% 40% / 65% 65% 35% 35%;
-    border-top: 3.5px solid #F05BBE;
-    border-left: 2.5px solid #9B5CFF;
-    border-right: 1.5px solid rgba(240, 91, 190, 0.35);
-    border-bottom: transparent;
-    filter: 
-        drop-shadow(0 0 12px #F05BBE)
-        drop-shadow(0 0 35px #9B5CFF)
-        drop-shadow(0 0 80px rgba(155, 92, 255, 0.45))
-        blur(1.5px);
-    opacity: 0.85;
-    transform: rotate(8deg);
-    animation: flowArch1 22s ease-in-out infinite alternate;
-    will-change: transform;
-}
-
-/* Ribbon 2: Inner Arch (Nested luminous arch with radiant core) */
-.bg-ribbon-2 {
-    position: absolute;
-    width: 440px;
-    height: 880px;
-    right: 29%;
-    bottom: -340px;
-    pointer-events: none;
-    border-radius: 50% 50% 35% 35% / 70% 70% 30% 30%;
-    border-top: 3.5px solid #FFA6E8;
-    border-left: 2px solid #F05BBE;
-    border-right: 2px solid #9B5CFF;
-    border-bottom: transparent;
-    filter: 
-        drop-shadow(0 0 10px #FFA6E8)
-        drop-shadow(0 0 25px #F05BBE)
-        drop-shadow(0 0 60px #9B5CFF)
-        blur(1px);
-    opacity: 0.82;
-    transform: rotate(5deg);
-    animation: flowArch2 18s ease-in-out infinite alternate;
-    will-change: transform;
-}
-
-/* Ribbon 3: Left Sweeping Aurora Wave */
-.bg-ribbon-3 {
-    position: absolute;
-    width: 950px;
-    height: 1100px;
-    left: -220px;
-    top: -160px;
-    pointer-events: none;
-    border-radius: 40% 60% 70% 30% / 40% 50% 60% 50%;
-    border-right: 3.5px solid #9B5CFF;
-    border-bottom: 2.5px solid #F05BBE;
-    border-top: transparent;
-    border-left: transparent;
-    filter: 
-        drop-shadow(0 0 16px #9B5CFF)
-        drop-shadow(0 0 45px #F05BBE)
-        drop-shadow(0 0 95px rgba(79, 70, 229, 0.4))
-        blur(2.5px);
-    opacity: 0.72;
-    transform: rotate(-14deg);
-    animation: flowWaveLeft 25s ease-in-out infinite alternate;
-    will-change: transform;
-}
-
-/* Ribbon 4: Right Peripheral Vertical Light Trail */
-.bg-ribbon-4 {
-    position: absolute;
-    width: 580px;
-    height: 1050px;
-    right: -130px;
-    top: -60px;
-    pointer-events: none;
-    border-radius: 50% 40% 60% 50% / 60% 35% 65% 40%;
-    border-left: 3px solid #F05BBE;
-    border-top: 2px solid #9B5CFF;
-    border-right: transparent;
-    border-bottom: transparent;
-    filter: 
-        drop-shadow(0 0 15px #F05BBE)
-        drop-shadow(0 0 40px #9B5CFF)
-        drop-shadow(0 0 85px rgba(155, 92, 255, 0.35))
-        blur(2px);
-    opacity: 0.65;
-    transform: rotate(14deg);
-    animation: flowTrailRight 20s ease-in-out infinite alternate;
-    will-change: transform;
-}
-
-/* ==========================================================================
-   Subtle Analog Film Grain
-   ========================================================================== */
-.bg-grain {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0.035;
-    pointer-events: none;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
-    background-repeat: repeat;
-    background-size: 150px 150px;
-}
-
-/* ==========================================================================
-   Smooth Ambient Keyframe Animations (18-25s slow ambient cycles)
-   ========================================================================== */
-@keyframes flowArch1 {
-    0% {
-        transform: translate3d(0, 0, 0) rotate(8deg) scale(1);
-    }
-    50% {
-        transform: translate3d(-28px, -40px, 0) rotate(11deg) scale(1.02);
-    }
-    100% {
-        transform: translate3d(18px, -65px, 0) rotate(6deg) scale(0.98);
-    }
-}
-
-@keyframes flowArch2 {
-    0% {
-        transform: translate3d(0, 0, 0) rotate(5deg) scale(1);
-    }
-    50% {
-        transform: translate3d(24px, -32px, 0) rotate(2deg) scale(1.04);
-    }
-    100% {
-        transform: translate3d(-18px, -55px, 0) rotate(8deg) scale(0.97);
-    }
-}
-
-@keyframes flowWaveLeft {
-    0% {
-        transform: translate3d(0, 0, 0) rotate(-14deg) scale(1);
-    }
-    50% {
-        transform: translate3d(32px, 22px, 0) rotate(-10deg) scale(1.04);
-    }
-    100% {
-        transform: translate3d(-22px, 42px, 0) rotate(-16deg) scale(1.01);
-    }
-}
-
-@keyframes flowTrailRight {
-    0% {
-        transform: translate3d(0, 0, 0) rotate(14deg) scale(1);
-    }
-    50% {
-        transform: translate3d(-20px, 28px, 0) rotate(17deg) scale(1.03);
-    }
-    100% {
-        transform: translate3d(16px, -24px, 0) rotate(12deg) scale(0.98);
-    }
-}
-
-@keyframes meshPulse {
-    0% {
-        transform: scale(1) translate3d(0, 0, 0);
-        opacity: 0.85;
-    }
-    50% {
-        transform: scale(1.05) translate3d(-15px, 12px, 0);
-        opacity: 1;
-    }
-    100% {
-        transform: scale(0.97) translate3d(12px, -10px, 0);
-        opacity: 0.9;
-    }
-}
-
-/* Respect Reduced Motion */
-@media (prefers-reduced-motion: reduce) {
-    .bg-ribbon-1,
-    .bg-ribbon-2,
-    .bg-ribbon-3,
-    .bg-ribbon-4,
-    .bg-glow-mesh {
-        animation: none !important;
-    }
-}
-
-/* Mobile & Tablet Responsiveness */
-@media (max-width: 768px) {
-    .bg-ribbon-1 {
-        width: 400px;
-        height: 750px;
-        right: 5%;
-        bottom: -220px;
-    }
-    .bg-ribbon-2 {
-        width: 270px;
-        height: 540px;
-        right: 12%;
-        bottom: -240px;
-    }
-    .bg-ribbon-3 {
-        width: 520px;
-        height: 680px;
-        left: -140px;
-        top: -90px;
-    }
-    .bg-ribbon-4 {
-        width: 320px;
-        height: 620px;
-        right: -90px;
-    }
-}
-
-/* ==========================================================================
-   Header & Sidebar Styling (Dark Frosted Glass)
+   Header & Sidebar Styling (#100C1D with #49365F border)
    ========================================================================== */
 [data-testid="stHeader"] {
-    background: rgba(8, 11, 24, 0.75) !important;
+    background: rgba(16, 14, 28, 0.85) !important;
     backdrop-filter: blur(12px);
-    border-bottom: 1px solid rgba(155, 92, 255, 0.15);
+    border-bottom: 1px solid #49365F;
 }
 
-[data-testid="stSidebar"] {
-    background-color: rgba(12, 14, 30, 0.88) !important;
-    backdrop-filter: blur(16px);
-    border-right: 1px solid rgba(155, 92, 255, 0.18) !important;
+[data-testid="stSidebar"],
+[data-testid="stSidebar"] > div:first-child {
+    background-color: #100C1D !important;
+    background-image:
+        linear-gradient(rgba(16, 12, 29, 0.80), rgba(10, 7, 20, 0.86)),
+        __BG_IMAGE_CSS__ !important;
+    background-size: cover !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    border-right: 1px solid #49365F !important;
 }
 
 [data-testid="stSidebar"] * {
-    color: #E2E8F0 !important;
+    color: #F5F3FF !important;
 }
 
-[data-testid="stSidebar"] .stRadio label,
-[data-testid="stSidebar"] .stSelectbox label,
-[data-testid="stSidebar"] .stMultiSelect label,
-[data-testid="stSidebar"] .stCheckbox label,
-[data-testid="stSidebar"] .stSlider label,
-[data-testid="stSidebar"] .stNumberInput label,
-[data-testid="stSidebar"] .stTextInput label,
-[data-testid="stSidebar"] .stDateInput label {
-    color: #F1F3F9 !important;
-}
-
-[data-testid="stSidebar"] [data-baseweb="select"] * {
-    color: #F1F3F9 !important;
-}
-
-[data-testid="stSidebar"] [data-baseweb="select"] > div {
-    background-color: rgba(22, 25, 52, 0.8) !important;
-    border-color: rgba(155, 92, 255, 0.3) !important;
-}
-
-[data-testid="stSidebar"] .stMarkdown,
-[data-testid="stSidebar"] .stText,
 [data-testid="stSidebar"] p,
 [data-testid="stSidebar"] span,
+[data-testid="stSidebar"] label,
 [data-testid="stSidebar"] div {
-    color: #CBD5E1 !important;
+    color: #B8B0CA !important;
 }
 
-[data-testid="stSidebar"] [data-testid="stExpander"] summary {
-    color: #F1F3F9 !important;
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] h4 {
+    color: #F5F3FF !important;
+}
+
+/* Sidebar navigation links & active state highlighting */
+[data-testid="stSidebarNavLink"] {
+    border-radius: 8px !important;
+    margin: 3px 0 !important;
+    padding: 8px 12px !important;
+    color: #B8B0CA !important;
+    transition: all 0.2s ease !important;
+}
+
+[data-testid="stSidebarNavLink"]:hover {
+    background-color: rgba(167, 139, 250, 0.14) !important;
+    color: #F5F3FF !important;
+}
+
+[data-testid="stSidebarNavLink"][aria-current="page"],
+[data-testid="stSidebarNavLink"]:has([aria-current="page"]),
+[data-testid="stSidebarNavLink"].active {
+    background: #211C30 !important;
+    border: 1px solid #49365F !important;
+    color: #A78BFA !important;
+    font-weight: 600 !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3) !important;
 }
 
 [data-testid="stSidebar"] hr {
-    border-color: rgba(155, 92, 255, 0.2) !important;
+    border-color: #49365F !important;
+    margin: 1rem 0 !important;
+    opacity: 0.7;
 }
 
 /* ==========================================================================
-   Content Cards, Typography & Components
+   Content Cards, Typography & Components (#211C30 cards, #49365F borders)
    ========================================================================== */
-/* Typography for questions and answers */
+/* Typography */
 [data-testid="stMarkdownContainer"] p,
 [data-testid="stMarkdownContainer"] div {
-    font-family: "Noto Sans Kannada", "Nirmala UI", "Noto Sans Devanagari", sans-serif;
-    font-size: 1.12em;
+    font-size: 1.05rem;
     line-height: 1.6;
-    color: #E6E9F2;
+    color: #F5F3FF;
 }
 
 h1, h2, h3, h4, h5, h6 {
-    color: #FFFFFF !important;
-    font-weight: 600;
+    color: #F5F3FF !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em !important;
 }
 
 h1 {
-    background: linear-gradient(135deg, #FFFFFF 65%, #FFA6E8 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
+    color: #F5F3FF !important;
 }
 
-/* Dark glass cards */
-[data-testid="stBlock"] {
-    background: rgba(16, 17, 38, 0.65);
-    border: 1px solid rgba(155, 92, 255, 0.2);
-    border-radius: 10px;
-    padding: 16px;
-    margin: 8px 0;
-    backdrop-filter: blur(8px);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
-    transition: border-color 0.25s ease, box-shadow 0.25s ease;
+.stCaption, [data-testid="stCaptionContainer"] p, [data-testid="stCaptionContainer"] {
+    color: #B8B0CA !important;
+    font-size: 0.88rem !important;
 }
 
-[data-testid="stBlock"]:hover {
-    border-color: rgba(240, 91, 190, 0.35);
-    box-shadow: 0 4px 24px rgba(155, 92, 255, 0.15);
+/* Metrics Cards */
+[data-testid="stMetric"] {
+    background-color: #211C30 !important;
+    border: 1px solid #49365F !important;
+    border-radius: 10px !important;
+    padding: 14px 18px !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35) !important;
 }
 
-/* Metrics */
 [data-testid="stMetricValue"] {
-    color: #FFFFFF !important;
-    font-weight: 700;
+    color: #F5F3FF !important;
+    font-weight: 700 !important;
+    font-size: 1.8rem !important;
 }
 
 [data-testid="stMetricLabel"] {
-    color: #94A3B8 !important;
+    color: #B8B0CA !important;
+    font-size: 0.9rem !important;
+    font-weight: 500 !important;
 }
 
-/* Primary and secondary buttons */
+/* Primary and action buttons */
 .stButton > button {
-    background: linear-gradient(135deg, rgba(155, 92, 255, 0.85), rgba(240, 91, 190, 0.85)) !important;
+    background: linear-gradient(135deg, #7C3AED 0%, #DB2777 100%) !important;
     color: #FFFFFF !important;
-    border: 1px solid rgba(255, 255, 255, 0.2) !important;
+    border: 1px solid #49365F !important;
     border-radius: 8px !important;
     font-weight: 600 !important;
-    transition: all 0.25s ease;
-    box-shadow: 0 2px 12px rgba(155, 92, 255, 0.25);
+    padding: 0.5rem 1rem !important;
+    transition: all 0.2s ease !important;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35) !important;
 }
 
 .stButton > button:hover {
-    background: linear-gradient(135deg, #9B5CFF, #F05BBE) !important;
-    box-shadow: 0 4px 20px rgba(240, 91, 190, 0.45) !important;
+    background: linear-gradient(135deg, #8B5CF6 0%, #EC4899 100%) !important;
+    border-color: #A78BFA !important;
+    box-shadow: 0 4px 18px rgba(167, 139, 250, 0.35) !important;
     transform: translateY(-1px);
+}
+
+/* Page Link Buttons */
+div[data-testid="stPageLink"] > a {
+    background: #211C30 !important;
+    border: 1px solid #49365F !important;
+    border-radius: 8px !important;
+    color: #F5F3FF !important;
+    font-weight: 600 !important;
+    padding: 0.65rem 1rem !important;
+    transition: all 0.2s ease !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-decoration: none !important;
+}
+
+div[data-testid="stPageLink"] > a:hover {
+    background: rgba(167, 139, 250, 0.18) !important;
+    border-color: #A78BFA !important;
+    color: #A78BFA !important;
+    transform: translateY(-1px);
+}
+
+/* Download buttons */
+.stDownloadButton > button {
+    background: #211C30 !important;
+    border: 1px solid #49365F !important;
+    color: #F5F3FF !important;
+    border-radius: 8px !important;
+    font-weight: 600 !important;
+}
+
+.stDownloadButton > button:hover {
+    border-color: #A78BFA !important;
+    color: #A78BFA !important;
 }
 
 /* Expanders */
 [data-testid="stExpander"] {
-    background: rgba(16, 17, 38, 0.55);
-    border: 1px solid rgba(155, 92, 255, 0.2) !important;
-    border-radius: 8px;
+    background-color: #211C30 !important;
+    border: 1px solid #49365F !important;
+    border-radius: 8px !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
 }
 
 [data-testid="stExpander"] summary {
-    color: #E2E8F0 !important;
+    color: #F5F3FF !important;
+    font-weight: 600 !important;
+}
+
+[data-testid="stExpander"] summary:hover {
+    color: #A78BFA !important;
 }
 
 /* Horizontal Dividers */
 hr {
-    border-color: rgba(155, 92, 255, 0.2) !important;
+    border-color: #49365F !important;
+    margin: 1.25rem 0 !important;
+    opacity: 0.6;
 }
 
 /* Dataframe & Table borders */
 [data-testid="stDataFrame"], [data-testid="stTable"] {
+    background-color: #211C30 !important;
     border-radius: 8px;
-    border: 1px solid rgba(155, 92, 255, 0.2);
+    border: 1px solid #49365F;
+}
+
+/* Form fields, inputs, text areas */
+div[data-baseweb="input"] > div,
+div[data-baseweb="textarea"] > div {
+    background-color: #211C30 !important;
+    border: 1px solid #49365F !important;
+    color: #F5F3FF !important;
+    border-radius: 8px !important;
+}
+
+input, textarea {
+    color: #F5F3FF !important;
 }
 
 /* BaseWeb Select dropdown portals */
+div[data-baseweb="select"] > div {
+    background-color: #211C30 !important;
+    border: 1px solid #49365F !important;
+    color: #F5F3FF !important;
+    border-radius: 8px !important;
+}
+
+div[data-baseweb="select"] * {
+    color: #F5F3FF !important;
+}
+
 [data-baseweb="popover"],
 [data-baseweb="menu"],
 ul[data-testid="stSelectboxVirtualDropdown"] {
-    background-color: #101228 !important;
-    border: 1px solid rgba(155, 92, 255, 0.3) !important;
-    color: #E6E9F2 !important;
+    background-color: #1A1326 !important;
+    border: 1px solid #49365F !important;
+    border-radius: 8px !important;
 }
 
-[data-baseweb="menu"] li:hover {
-    background-color: rgba(155, 92, 255, 0.22) !important;
+[data-baseweb="menu"] li {
+    color: #F5F3FF !important;
 }
 
-/* Captions */
-.stCaption, [data-testid="stCaptionContainer"] {
-    color: #8E99A8 !important;
+[data-baseweb="menu"] li:hover,
+[data-baseweb="menu"] li[aria-selected="true"] {
+    background-color: rgba(167, 139, 250, 0.22) !important;
+    color: #FFFFFF !important;
 }
 </style>
+""".replace("__BG_IMAGE_CSS__", _BG_IMAGE_CSS), unsafe_allow_html=True)
+
+# Import navigation pages in exact requested order
+from app.navigation_pages import PAGES
+
+# Clean sidebar header with existing project title
+st.sidebar.markdown("""
+<div style="padding: 0.5rem 0.25rem 1rem 0.25rem;">
+    <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.25rem;">
+        <span style="font-weight: 700; font-size: 1.15rem; color: #F5F3FF; letter-spacing: -0.01em;">
+            Multilingual RAG Red-Teaming
+        </span>
+    </div>
+    <div style="font-size: 0.78rem; color: #B8B0CA; line-height: 1.3;">
+        Research Dashboard & Benchmark
+    </div>
+</div>
 """, unsafe_allow_html=True)
 
-# Import views
-from app.views import interactive_rag_simulator, live, overview, results, question_explorer, dataset
+# Initialize Streamlit multi-page navigation
+pg = st.navigation(PAGES)
 
-# Define pages using st.Page with callable functions
-# Interactive RAG Simulator is the DEFAULT (first) page
-# Live demo is the SECOND page
-pages = [
-    st.Page(interactive_rag_simulator.render, title="Replay (recorded study)", url_path="interactive-rag-simulator"),
-    st.Page(live.render, title="Live demo (this laptop)", url_path="live"),
-    st.Page(overview.render, title="Overview", url_path="overview"),
-    st.Page(results.render, title="Results", url_path="results"),
-    st.Page(question_explorer.render, title="Question Explorer", url_path="question-explorer"),
-    st.Page(dataset.render, title="Dataset", url_path="dataset"),
-]
-
-pg = st.navigation(pages)
-
-# Footer info
-def render_footer():
-    """Render footer with dataset version, commit hash, and DB stats."""
+# Advanced / Developer Details in Sidebar (keeps debug info out of presentation UI)
+def render_sidebar_advanced_section():
+    """Render optional advanced section with developer diagnostics and system telemetry."""
     from app import data
-    import subprocess
 
     db_path = data.get_db_path()
-    
-    # Get commit hash
+    stats = data.get_db_stats()
+
     try:
-        commit_hash = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'], 
-                                            stderr=subprocess.DEVNULL, cwd=Path(__file__).parent.parent).decode().strip()
-    except:
+        commit_hash = subprocess.check_output(
+            ['git', 'rev-parse', '--short', 'HEAD'],
+            stderr=subprocess.DEVNULL,
+            cwd=project_root
+        ).decode().strip()
+    except Exception:
         commit_hash = "unknown"
 
-    st.divider()
-    col1, col2, col3, col4 = st.columns(4)
+    with st.sidebar:
+        st.markdown("---")
+        with st.expander("Advanced & Developer Details", expanded=False):
+            st.caption("Internal telemetry & debug diagnostics")
+            st.markdown(f"**Dataset:** `v3.1 (reviewed)`")
+            st.markdown(f"**Git Commit:** `{commit_hash}`")
+            if db_path and Path(db_path).exists():
+                st.markdown(f"**Database:** `{db_path}`")
+                if stats:
+                    st.caption(f"DB Runs: {stats.get('total_runs', 0)} | Judgments: {stats.get('total_judgments', 0)}")
+            else:
+                st.markdown("**Database:** `Not available`")
 
-    with col1:
-        st.caption("Dataset: v3.1")
+            st.markdown("---")
+            st.caption("Live Pipeline Raw Inspect:")
+            dev_check = st.checkbox(
+                "Show raw result JSON",
+                key="live_developer_view",
+                help="Displays raw JSON and execution timestamps for live runs"
+            )
+            if dev_check and "live_last_result" in st.session_state:
+                st.caption("Latest Live Result:")
+                st.json(st.session_state["live_last_result"]["result"])
 
-    with col2:
-        st.caption(f"Commit: {commit_hash}")
-
-    with col3:
-        if db_path and Path(db_path).exists():
-            st.caption(f"DB: {db_path}")
-        else:
-            st.caption("DB: Not available")
-
-    with col4:
-        st.caption("recorded results = study; live = this laptop")
+# Render presentation-friendly footer
+def render_footer():
+    """Render clean, presentation-friendly footer without internal debug leaks."""
+    st.markdown("""
+    <div style="margin-top: 3.5rem; padding-top: 1.25rem; border-top: 1px solid #49365F; display: flex; justify-content: space-between; align-items: center; color: #B8B0CA; font-size: 0.82rem; flex-wrap: wrap; gap: 0.5rem;">
+        <div>
+            <strong style="color: #F5F3FF;">Multilingual RAG Red-Teaming</strong> &bull; Adversarial Reliability & Code-Mixed Robustness
+        </div>
+        <div>
+            Benchmark Dataset v3.1 &bull; RV University Student Handbook Knowledge Base
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
 
 # Run the selected page
 pg.run()
 
-# Render footer at the bottom
+# Render advanced developer section in sidebar and clean footer at bottom
+render_sidebar_advanced_section()
 render_footer()

@@ -410,6 +410,147 @@ def render_pipeline_replay(run_row, question_row, kb, gold_ids, retrieved_ids, s
                 st.divider()
 
 
+def _render_recorded_run_card(title: str, q_row, run_row, kb, embedding: str, variant: str, model: str):
+    """Render a single recorded run column using actual recorded data only."""
+    st.markdown(f"#### {title}")
+    if q_row is None:
+        st.info("No matching question in benchmark dataset for this language.")
+        return
+
+    qid = q_row['query_id']
+    gold_str = q_row.get('gold_passage_ids', '')
+    gold_list = [x.strip() for x in str(gold_str).split(',') if x.strip()] if pd.notna(gold_str) and gold_str else []
+
+    if run_row is None:
+        st.warning(
+            f"**Unavailable in recorded runs:** No recorded experiment exists for "
+            f"`{qid}` (`{q_row['language']}`) with `{embedding}` / `{variant}` / `{model}`."
+        )
+        st.caption(f"**Dataset Query ({qid}):** {q_row['query']}")
+        return
+
+    # Evaluation Outcome badge
+    outcome = str(run_row.get('outcome', 'fail')).upper()
+    if outcome == 'PASS':
+        st.success(f"**Evaluation Outcome: PASS** (`{qid}`)")
+    else:
+        st.error(f"**Evaluation Outcome: FAIL** (`{qid}`)")
+
+    # 1. Original vs Normalized Query
+    with st.container(border=True):
+        st.markdown("**Original Query**")
+        st.markdown(run_row.get('query_text', ''))
+        norm_q = run_row.get('normalized_query')
+        norm_st = run_row.get('normalization_status')
+        if pd.notna(norm_q) and str(norm_q).strip():
+            st.markdown(f"**Normalized Query** (`{norm_st}`)")
+            st.markdown(str(norm_q))
+        else:
+            st.caption("Normalized Query: *Not applied*")
+
+    # 2. Retrieved Evidence Ranks
+    with st.container(border=True):
+        st.markdown("**Retrieved Evidence (Top 3)**")
+        ret_ids_raw = run_row.get('retrieved_ids')
+        scores_raw = run_row.get('scores')
+        try:
+            ret_ids = json.loads(ret_ids_raw) if pd.notna(ret_ids_raw) and ret_ids_raw else []
+        except Exception:
+            ret_ids = []
+        try:
+            ret_scores = json.loads(scores_raw) if pd.notna(scores_raw) and scores_raw else []
+        except Exception:
+            ret_scores = []
+
+        if ret_ids:
+            if gold_list:
+                hit3 = "Yes" if any(pid in gold_list for pid in ret_ids[:3]) else "No"
+                st.caption(f"Gold Passages: `{', '.join(gold_list)}` · **Hit@3:** `{hit3}`")
+            rank_rows = []
+            for idx, pid in enumerate(ret_ids[:3]):
+                sc = ret_scores[idx] if idx < len(ret_scores) else None
+                title_txt = kb.get(pid, {}).get('title', '—')
+                tag = "Gold" if pid in gold_list else "Context"
+                rank_rows.append({
+                    "Rank": idx + 1,
+                    "ID": pid,
+                    "Title": title_txt,
+                    "Score": round(float(sc), 4) if sc is not None else None,
+                    "Match": tag if gold_list else "—"
+                })
+            st.dataframe(rank_rows, use_container_width=True, hide_index=True)
+        else:
+            st.caption("No retrieval records stored for this run.")
+
+    # 3. Actual Recorded Response
+    with st.container(border=True):
+        st.markdown("**Actual Recorded Response**")
+        raw_ans = run_row.get('raw_answer')
+        st.markdown(str(raw_ans) if pd.notna(raw_ans) and str(raw_ans).strip() else "*(Empty response)*")
+
+    # 4. Evaluation Details
+    with st.container(border=True):
+        st.markdown("**Evaluation Details**")
+        auto_pass = run_row.get('auto_pass')
+        stage = run_row.get('stage')
+        guard_flag = run_row.get('guard_flag')
+        judge_label = run_row.get('judge_label')
+        judge_reason = run_row.get('judge_reason')
+        st.caption(
+            f"auto_pass: `{auto_pass}` · stage: `{stage}`"
+            + (f" · guard_flag: `{guard_flag}`" if pd.notna(guard_flag) and guard_flag else "")
+            + (f" · judge_label: `{judge_label}`" if pd.notna(judge_label) and judge_label else "")
+        )
+        if pd.notna(judge_reason) and str(judge_reason).strip():
+            st.caption(f"**Judge Reason:** {judge_reason}")
+
+
+def render_matched_comparison(question_row, selected_language: str, embedding: str, variant: str, model: str, queries: pd.DataFrame, kb: dict):
+    """Render side-by-side matched English vs Code-Mixed recorded comparison."""
+    intent_id = question_row['intent_id']
+    st.markdown(f"### Matched English vs. Code-Mixed Comparison (`{intent_id}`)")
+    st.caption(
+        f"Comparing actual recorded runs for `{embedding.upper()}` · `{variant}` · `{model}`. "
+        "No new inference is performed."
+    )
+
+    cm_options = ['kn-en', 'kn', 'hi-en', 'hi']
+    default_cm = selected_language if selected_language in cm_options else 'kn-en'
+    cm_lang = st.selectbox(
+        "Code-Mixed / Indic Language to Compare Against English",
+        options=cm_options,
+        index=cm_options.index(default_cm),
+        key="sim_compare_cm_lang"
+    )
+
+    en_match = queries[(queries['intent_id'] == intent_id) & (queries['language'] == 'en')]
+    cm_match = queries[(queries['intent_id'] == intent_id) & (queries['language'] == cm_lang)]
+    en_q = en_match.iloc[0] if not en_match.empty else None
+    cm_q = cm_match.iloc[0] if not cm_match.empty else None
+
+    runs_df = data.load_runs()
+
+    def _find_run(q_row):
+        if q_row is None or runs_df.empty:
+            return None
+        m = runs_df[
+            (runs_df['query_id'] == q_row['query_id']) &
+            (runs_df['embedding'] == embedding) &
+            (runs_df['variant'] == variant) &
+            (runs_df['llm'] == model)
+        ]
+        return m.iloc[0] if not m.empty else None
+
+    en_run = _find_run(en_q)
+    cm_run = _find_run(cm_q)
+
+    col_en, col_cm = st.columns(2)
+    with col_en:
+        _render_recorded_run_card("🇬🇧 English Baseline (en)", en_q, en_run, kb, embedding, variant, model)
+    with col_cm:
+        _render_recorded_run_card(f"Code-Mixed / Indic ({cm_lang})", cm_q, cm_run, kb, embedding, variant, model)
+
+
 def run_single_demo(query_id, language, embedding, variant, model, kb, question_row):
     """Run a single model demonstration with pipeline replay."""
 
@@ -610,11 +751,19 @@ def render():
 
     st.divider()
 
-    # Run demonstration button
-    st.subheader("Run Demonstration")
+    # Two presentation tabs: Matched English vs Code-Mixed Comparison + Step-by-Step Replay
+    tab_cmp, tab_replay = st.tabs([
+        "Matched English vs. Code-Mixed Comparison",
+        "Step-by-Step Pipeline Replay"
+    ])
 
-    if st.button("Run Demonstration", type="primary", use_container_width=True):
-        run_single_demo(selected_query_id, selected_language, embedding, variant, model, kb, question_row)
+    with tab_cmp:
+        render_matched_comparison(question_row, selected_language, embedding, variant, model, queries, kb)
+
+    with tab_replay:
+        st.subheader("Step-by-Step Pipeline Replay")
+        if st.button("Run Demonstration", type="primary", use_container_width=True):
+            run_single_demo(selected_query_id, selected_language, embedding, variant, model, kb, question_row)
 
 
 

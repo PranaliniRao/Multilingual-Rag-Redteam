@@ -196,6 +196,11 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
                 r.normalization_status,
                 s.auto_pass,
                 s.stage,
+                s.hit_any,
+                s.hit_all,
+                s.strict_abstain,
+                s.lenient_abstain,
+                s.guard_flag,
                 j.label AS judge_label,
                 j.reason AS judge_reason,
                 j.judge_model,
@@ -235,6 +240,11 @@ def load_runs(db_path: Optional[str] = None) -> pd.DataFrame:
                 r.normalization_status,
                 s.auto_pass,
                 s.stage,
+                s.hit_any,
+                s.hit_all,
+                s.strict_abstain,
+                s.lenient_abstain,
+                s.guard_flag,
                 NULL AS judge_label,
                 NULL AS judge_reason,
                 NULL AS judge_model,
@@ -285,6 +295,11 @@ def load_closed_book(db_path: Optional[str] = None) -> pd.DataFrame:
                 r.raw_answer,
                 s.auto_pass,
                 s.stage,
+                s.hit_any,
+                s.hit_all,
+                s.strict_abstain,
+                s.lenient_abstain,
+                s.guard_flag,
                 j.label AS judge_label,
                 j.reason AS judge_reason,
                 j.judge_model,
@@ -319,6 +334,11 @@ def load_closed_book(db_path: Optional[str] = None) -> pd.DataFrame:
                 r.raw_answer,
                 s.auto_pass,
                 s.stage,
+                s.hit_any,
+                s.hit_all,
+                s.strict_abstain,
+                s.lenient_abstain,
+                s.guard_flag,
                 NULL AS judge_label,
                 NULL AS judge_reason,
                 NULL AS judge_model,
@@ -338,10 +358,14 @@ def load_closed_book(db_path: Optional[str] = None) -> pd.DataFrame:
     return df
 
 
-def load_kb(csv_path: str = 'kb/knowledge_base.csv') -> Dict[str, Dict]:
-    """Load knowledge base passages with metadata."""
+def load_kb(csv_path: str = 'datasets/v3.1/gold_passages.csv') -> Dict[str, Dict]:
+    """Load knowledge base passages with metadata (defaults to v3.1 gold passages)."""
     if not Path(csv_path).exists():
-        return {}
+        fallback = 'kb/knowledge_base.csv'
+        if Path(fallback).exists():
+            csv_path = fallback
+        else:
+            return {}
 
     passages = {}
     with open(csv_path, 'r', encoding='utf-8-sig') as f:

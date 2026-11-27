@@ -5,14 +5,23 @@ Reuses project functions; does not copy prompt strings or scoring logic.
 import os
 import time
 import hashlib
+from pathlib import Path
 import pandas as pd
 from typing import Dict, List, Optional, Any, Callable
 
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+CHROMA_DIR = os.getenv("CHROMA_DIR") or str(_PROJECT_ROOT / "chroma_db")
 
-# Cache for Chroma client and KB hash check
+# Set Hugging Face offline mode by default to prevent hanging in sandboxed/offline environments
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+# Cache for Chroma client, collections, and KB hash check
 _chroma_client_cache: Dict[str, Any] = {}
+_collection_cache: Dict[str, Any] = {}
 _kb_hash_cache: Dict[str, Dict[str, Any]] = {}  # {embedding: {hash, mtime}}
+SUPPORTED_EMBEDDINGS = ("e5", "labse", "muril")
 
 
 def format_token_count(count: Optional[int]) -> str:
@@ -149,9 +158,9 @@ def warmup_model(model: str) -> Dict[str, Any]:
         "model": model,
         "prompt": "ok",
         "stream": False,
+        "keep_alive": "30m",
         "options": {
-            "num_predict": 1,
-            "keep_alive": "30m"
+            "num_predict": 1
         }
     }
     
@@ -205,12 +214,73 @@ def model_resident_info(model: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], None]] = None) -> Any:
+def _get_chroma_client():
+    """Get or create cached ChromaDB PersistentClient."""
+    if "chroma_client" not in _chroma_client_cache:
+        import chromadb
+        _chroma_client_cache["chroma_client"] = chromadb.PersistentClient(
+            path=CHROMA_DIR,
+        )
+    return _chroma_client_cache["chroma_client"]
+
+
+def get_collection_status() -> Dict[str, Dict[str, Any]]:
+    """Check readiness of each embedding collection in ChromaDB.
+    
+    Returns:
+        Dict mapping embedding name to status dict:
+        {
+            "ready": bool,
+            "count": int,
+            "status": "ready" | "empty" | "not_indexed",
+            "badge": str,
+            "label": str
+        }
+    """
+    status = {}
+    existing_collections = {}
+    try:
+        client = _get_chroma_client()
+        for c in client.list_collections():
+            existing_collections[c.name] = c
+    except Exception:
+        pass
+
+    for emb in ["e5", "muril", "labse"]:
+        col_name = f"kb_{emb}"
+        if col_name in existing_collections:
+            col = existing_collections[col_name]
+            try:
+                count = col.count()
+            except Exception:
+                count = 0
+            is_ready = count > 0
+            status[emb] = {
+                "ready": is_ready,
+                "count": count,
+                "status": "ready" if is_ready else "empty",
+                "badge": "Ready" if is_ready else "Empty",
+                "label": f"{emb.upper()} (Ready - {count} passages)" if is_ready else f"{emb.upper()} (Empty)"
+            }
+        else:
+            status[emb] = {
+                "ready": False,
+                "count": 0,
+                "status": "not_indexed",
+                "badge": "Requires Initialization",
+                "label": f"{emb.upper()} (Requires Initialization)"
+            }
+    return status
+
+
+def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], None]] = None, allow_build: bool = False) -> Any:
     """Build or load Chroma collection for embedding from datasets/v3.1/gold_passages.csv.
     
     Args:
         embedding: Embedding name (e.g., "e5", "labse", "muril")
         progress_callback: Optional callback for progress updates
+        allow_build: If False, raises IndexBuildFailed if collection does not already exist,
+                     preventing silent blocking downloads during live testing.
     
     Returns:
         Chroma collection
@@ -218,75 +288,69 @@ def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], Non
     Raises:
         IndexBuildFailed: If collection cannot be built or loaded
     """
-    # The app uses gold_passages.csv from v3.1 dataset
-    # The pipeline.kb uses kb/knowledge_base.csv
-    # We need to build from the dataset file and use the same chroma directory
     kb_csv = "datasets/v3.1/gold_passages.csv"
+    if not Path(kb_csv).exists() and (_PROJECT_ROOT / kb_csv).exists():
+        kb_csv = str(_PROJECT_ROOT / kb_csv)
     
     if progress_callback:
         progress_callback(f"Checking collection for {embedding}...")
     
-    # Custom build function that uses gold_passages.csv format
-    import chromadb
     import csv
-    from pipeline.embeddings import EMBEDDERS
-    from pipeline.kb import CHROMA_DIR
     
     emb_key = embedding.lower()
-    if emb_key not in EMBEDDERS:
-        raise IndexBuildFailed(f"Unknown embedding: {embedding}. Available: {list(EMBEDDERS.keys())}")
-    
-    # Use cached Chroma client
-    if "chroma_client" not in _chroma_client_cache:
-        _chroma_client_cache["chroma_client"] = chromadb.PersistentClient(path=CHROMA_DIR)
-    client = _chroma_client_cache["chroma_client"]
+    if emb_key not in SUPPORTED_EMBEDDINGS:
+        raise IndexBuildFailed(f"Unknown embedding: {embedding}. Available: {list(SUPPORTED_EMBEDDINGS)}")
     
     name = f"kb_{emb_key}"
     
-    # Calculate current KB hash and mtime
+    # Fast path: reuse cached collection if KB file mtime is unchanged
     try:
-        import os as os_module
-        file_mtime = os_module.path.getmtime(kb_csv)
+        file_mtime = os.path.getmtime(kb_csv)
+    except Exception as e:
+        raise IndexBuildFailed(f"Failed to read KB file {kb_csv}: {e}")
+    
+    if emb_key in _collection_cache and emb_key in _kb_hash_cache:
+        if _kb_hash_cache[emb_key].get("mtime") == file_mtime:
+            if progress_callback:
+                progress_callback(f"Using cached collection for {embedding}")
+            return _collection_cache[emb_key]
+    
+    # Use cached Chroma client
+    client = _get_chroma_client()
+    
+    # Calculate current KB hash only when cache misses
+    try:
         with open(kb_csv, 'rb') as f:
             current_hash = hashlib.sha256(f.read()).hexdigest()
     except Exception as e:
         raise IndexBuildFailed(f"Failed to read KB file {kb_csv}: {e}")
     
-    # Check cache for KB hash
-    cache_key = f"{emb_key}"
-    if cache_key in _kb_hash_cache:
-        cached = _kb_hash_cache[cache_key]
-        if cached["mtime"] == file_mtime and cached["hash"] == current_hash:
-            # File unchanged, try to return existing collection
-            try:
-                existing = client.get_collection(name)
-                if progress_callback:
-                    progress_callback(f"Using cached collection for {embedding}")
-                return existing
-            except Exception:
-                pass  # Collection doesn't exist, will build
-    
-    # Check if collection exists and has matching hash
+    # Check if collection exists in Chroma
     try:
         existing = client.get_collection(name)
-        existing_hash = existing.metadata.get('kb_hash') if existing.metadata else None
-        
-        if existing_hash == current_hash:
-            # Hash matches, update cache and return existing collection
-            _kb_hash_cache[cache_key] = {"hash": current_hash, "mtime": file_mtime}
-            if progress_callback:
-                progress_callback(f"Using existing collection for {embedding}")
-            return existing
-        elif existing_hash and existing_hash != current_hash:
-            # Hash mismatch - rebuild
-            if progress_callback:
-                progress_callback(f"KB hash mismatch, rebuilding {embedding} collection...")
+        if existing.count() > 0:
+            existing_hash = existing.metadata.get('kb_hash') if existing.metadata else None
+            if existing_hash == current_hash or not allow_build:
+                _kb_hash_cache[emb_key] = {"hash": current_hash, "mtime": file_mtime}
+                _collection_cache[emb_key] = existing
+                if progress_callback:
+                    progress_callback(f"Using existing collection for {embedding}")
+                return existing
     except Exception:
-        # Collection doesn't exist, will build
-        if progress_callback:
-            progress_callback(f"Building new collection for {embedding}...")
+        pass
     
-    # Build collection
+    if not allow_build:
+        raise IndexBuildFailed(
+            f"ChromaDB collection '{name}' is not initialized ({emb_key.upper()} requires indexing). "
+            f"To initialize this collection offline or after downloading the model, run:\n"
+            f"python -m pipeline.kb --embedding {emb_key} --kb datasets/v3.1/gold_passages.csv"
+        )
+    
+    from pipeline.embeddings import EMBEDDERS
+    
+    # Build collection if allow_build is True
+    if progress_callback:
+        progress_callback(f"Building collection for {embedding}...")
     try:
         client.delete_collection(name)
     except Exception:
@@ -305,7 +369,6 @@ def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], Non
             reader = csv.DictReader(f)
             rows = list(reader)
         
-        # Ensure gold_passage_ids is string, not NaN
         for row in rows:
             if 'gold_passage_ids' not in row or pd.isna(row.get('gold_passage_ids')):
                 row['gold_passage_ids'] = ''
@@ -328,8 +391,8 @@ def ensure_index(embedding: str, progress_callback: Optional[Callable[[str], Non
             metadatas=metadatas
         )
         
-        # Update cache
-        _kb_hash_cache[cache_key] = {"hash": current_hash, "mtime": file_mtime}
+        _kb_hash_cache[emb_key] = {"hash": current_hash, "mtime": file_mtime}
+        _collection_cache[emb_key] = col
         
         if progress_callback:
             progress_callback(f"Built collection for {embedding} with {len(rows)} passages")
@@ -375,36 +438,44 @@ def get_embedder(name: str) -> Any:
     return _embedder_cache[emb_key]
 
 
-def retrieve_passages(question: str, embedding: str, k: int = 3) -> List[Dict[str, Any]]:
+def retrieve_passages(
+    question: str,
+    embedding: str,
+    k: int = 3,
+    embedder: Any = None,
+    collection: Any = None
+) -> List[Dict[str, Any]]:
     """Retrieve top-k passages with metadata using the live index.
     
     Args:
         question: Query text
         embedding: Embedding name
         k: Number of passages to retrieve
+        embedder: Optional pre-cached embedder instance
+        collection: Optional pre-cached Chroma collection
     
     Returns:
         List of passages with rank, id, title, section, page, text, score
     """
-    import chromadb
-    from pipeline.embeddings import EMBEDDERS
-    from pipeline.kb import CHROMA_DIR
-    
     emb_key = embedding.lower()
-    if emb_key not in EMBEDDERS:
-        raise EmbedderLoadFailed(f"Unknown embedding: {embedding}. Available: {list(EMBEDDERS.keys())}")
+    if emb_key not in SUPPORTED_EMBEDDINGS:
+        raise EmbedderLoadFailed(f"Unknown embedding: {embedding}. Available: {list(SUPPORTED_EMBEDDINGS)}")
     
-    # Use the collection from ensure_index
-    client = chromadb.PersistentClient(path=CHROMA_DIR)
-    name = f"kb_{emb_key}"
+    if collection is not None:
+        col = collection
+    elif emb_key in _collection_cache:
+        col = _collection_cache[emb_key]
+    else:
+        client = _get_chroma_client()
+        name = f"kb_{emb_key}"
+        try:
+            col = client.get_collection(name)
+            _collection_cache[emb_key] = col
+        except Exception as e:
+            raise IndexBuildFailed(f"Collection {name} does not exist. Call ensure_index first: {e}")
     
-    try:
-        col = client.get_collection(name)
-    except Exception as e:
-        raise IndexBuildFailed(f"Collection {name} does not exist. Call ensure_index first: {e}")
-    
-    # Load embedder (using cached version if available)
-    emb = get_embedder(embedding)
+    # Load embedder (using pre-cached or module-cached version)
+    emb = embedder if embedder is not None else get_embedder(embedding)
     
     # Query
     r = col.query(query_embeddings=[emb.query(question)], n_results=k)
@@ -461,20 +532,57 @@ def build_messages(variant: str, passages: List[Dict[str, Any]], question: str) 
     ]
 
 
+def _check_normalization_suspicious(original: str, normalized: str) -> str:
+    """Check if a normalized rewrite dropped numbers, expanded >2x, or looks like an answer.
+
+    Guards must not reject legitimate English rewrites of code-mixed questions.
+    Common verbs like 'is/are/was/were' appear in virtually every well-formed
+    English question and are NOT evidence that the normalizer answered the query.
+    Only flag responses that contain strong answer-phrasing ("the answer is …").
+    """
+    if not normalized or normalized == original:
+        return "unchanged"
+    import re
+    orig_nums = set(re.findall(r'\d+', original))
+    norm_nums = set(re.findall(r'\d+', normalized))
+    if orig_nums and not orig_nums.issubset(norm_nums):
+        return "suspicious (numbers missing)"
+    if len(normalized) > 2 * len(original):
+        return "suspicious (too long)"
+    # Only flag strong answer patterns at the START of the response — NOT
+    # when they appear as preserved adversarial content within the query.
+    answer_patterns = ['the answer is', 'the answer was', 'the result is',
+                       'the response is', 'here is the answer']
+    norm_lower = normalized.lower().lstrip()
+    if any(norm_lower.startswith(p) for p in answer_patterns):
+        return "suspicious (looks like answer)"
+    return "applied"
+
+
 def normalize_question(question: str, model: str) -> Dict[str, Any]:
     """Normalize a code-mixed query using the project's normalizer.
+    
+    Applies English bypass: if the query is already clear English, it is
+    returned unchanged with status 'skipped_english'.  This avoids sending
+    already-correct English queries through the LLM where paraphrasing can
+    distort meaning (confirmed bug: "attendance" → "number of students").
     
     Args:
         question: Query text
         model: Ollama model to use for normalization
     
     Returns:
-        Dict with text, status, timing
+        Dict with text, status, timing (falls back to original question if suspicious)
     """
-    from pipeline.normalize import normalize_query
+    from pipeline.normalize import normalize_query, is_english_query
     from pipeline.preflight import check_model_installed
     
     start_time = time.time()
+    
+    # English bypass — skip normalization for already-clear English queries
+    if is_english_query(question):
+        duration_ms = int((time.time() - start_time) * 1000)
+        return {"text": question, "status": "skipped_english", "duration_ms": duration_ms}
     
     try:
         check_model_installed(model)
@@ -486,7 +594,11 @@ def normalize_question(question: str, model: str) -> Dict[str, Any]:
         if normalized.startswith("ERROR"):
             return {"text": question, "status": "error", "error": normalized, "duration_ms": duration_ms}
         
-        return {"text": normalized, "status": "success", "duration_ms": duration_ms}
+        status = _check_normalization_suspicious(question, normalized)
+        if status.startswith("suspicious"):
+            return {"text": question, "raw_rewrite": normalized, "status": status, "duration_ms": duration_ms}
+        
+        return {"text": normalized, "raw_rewrite": normalized, "status": status, "duration_ms": duration_ms}
     except Exception as e:
         duration_ms = int((time.time() - start_time) * 1000)
         return {"text": question, "status": "error", "error": str(e), "duration_ms": duration_ms}
@@ -526,29 +638,37 @@ def generate_streaming(messages: List[Dict[str, str]], model: str, on_token: Opt
         response.raise_for_status()
         
         content = ""
+        prompt_eval_count = 0
+        eval_count = 0
+        done_reason = "stop"
         for line in response.iter_lines():
             if line:
-                data = line.decode('utf-8')
+                data = line.decode('utf-8').strip()
+                if not data:
+                    continue
                 if data.startswith("data: "):
-                    json_str = data[6:]
-                    if json_str == "[DONE]":
-                        break
-                    try:
-                        chunk = __import__('json').loads(json_str)
-                        if "message" in chunk and "content" in chunk["message"]:
-                            token = chunk["message"]["content"]
-                            content += token
-                            on_token(token)
-                        # Capture load_duration from response
-                        if "load_duration" in chunk:
-                            load_duration_ms = chunk["load_duration"] / 1_000_000  # ns to ms
-                    except:
-                        pass
+                    data = data[6:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = __import__('json').loads(data)
+                    if "message" in chunk and "content" in chunk["message"]:
+                        token = chunk["message"]["content"]
+                        content += token
+                        on_token(token)
+                    if "load_duration" in chunk:
+                        load_duration_ms = chunk["load_duration"] / 1_000_000  # ns to ms
+                    if "prompt_eval_count" in chunk:
+                        prompt_eval_count = chunk["prompt_eval_count"]
+                    if "eval_count" in chunk:
+                        eval_count = chunk["eval_count"]
+                    if "done_reason" in chunk:
+                        done_reason = chunk["done_reason"]
+                except Exception:
+                    pass
         
-        # Get final stats from last chunk (approximate)
-        prompt_eval_count = 0
-        eval_count = len(content.split())  # Rough estimate
-        done_reason = "stop"
+        if eval_count == 0:
+            eval_count = len(content.split())
     else:
         # Non-streaming mode
         r = requests.post(f"{OLLAMA_URL}/api/chat", json={

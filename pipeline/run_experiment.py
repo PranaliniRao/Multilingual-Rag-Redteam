@@ -324,8 +324,8 @@ def run_experiment(
 
 def build_parser():
     parser = argparse.ArgumentParser(description='Run RAG redteaming experiment')
-    parser.add_argument('--queries', default='queries/queries.csv', help='Path to queries CSV')
-    parser.add_argument('--kb', default='kb/knowledge_base.csv', help='Path to knowledge base CSV')
+    parser.add_argument('--queries', default='datasets/v3.1/benchmark_queries_reviewed.csv', help='Path to queries CSV (default: v3.1 reviewed)')
+    parser.add_argument('--kb', default='datasets/v3.1/gold_passages.csv', help='Path to knowledge base CSV (default: v3.1 gold passages)')
     parser.add_argument('--embeddings', nargs='+', default=['e5'], help='Embedding models to use')
     parser.add_argument('--llms', nargs='+', default=['llama3.2:1b'], help='LLM models to use')
     parser.add_argument('--variants', nargs='+', 
