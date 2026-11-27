@@ -70,48 +70,73 @@ Recorded experimental configurations and live testing configurations are maintai
 
 The benchmark includes linguistic variations that allow the system to be evaluated across equivalent or related question intents.
 
+
 ## 6. System Architecture
 
-```mermaid
-flowchart TD
-    A[User Query] --> B[Language Detection]
-    B --> C{Query Normalization Enabled?}
-    C -->|Yes| D[Normalize Query]
-    C -->|No| E[Original Query]
-    D --> F[Selected Retrieval Configuration]
-    E --> F
-    F --> G{No Context Mode?}
-    G -->|No| H[Embedding Model]
-    H --> I[ChromaDB Retrieval]
-    I --> J[Retrieved Evidence]
-    J --> K[Prompt Construction]
-    G -->|Yes| K
-    K --> L[Local LLM via Ollama]
-    L --> M[Generated Response]
-    M --> N{Benchmark Question?}
-    N -->|Yes| O[Automatic Evaluation and Review]
-    N -->|No| P[Manual Verification]
-    O --> Q[Research Dashboard]
-    P --> Q
+### RAG Execution Pipeline
+
+```text
+                 User Query
+                      |
+              Language Detection
+                      |
+          Optional Query Normalization
+                      |
+              RAG Configuration
+                      |
+        +-------------+-------------+
+        |                           |
+   Base / Defense              No Context
+        |                           |
+  Selected Embedding                |
+  (E5 / MuRIL / LaBSE)              |
+        |                           |
+  ChromaDB Retrieval                |
+        |                           |
+  Top-3 Evidence Passages           |
+        |                           |
+        +-------------+-------------+
+                      |
+              Prompt Construction
+                      |
+              LLM via Ollama
+                      |
+              Generated Response
+                      |
+        +-------------+-------------+
+        |                           |
+  Benchmark Question          Custom Question
+        |                           |
+  Automatic Evaluation        Manual Verification
+        |                           |
+        +-------------+-------------+
+                      |
+              Research Dashboard
 ```
 
-The architecture represents the logical processing stages. Normalization may be applied before or after retrieval depending on the selected experimental configuration.
+Normalization may be applied before or after retrieval depending on the selected experimental configuration.
 
 ### Knowledge Base Preparation
 
-```mermaid
-flowchart LR
-    A[Student Handbook] --> B[Curated Knowledge Passages]
-    B --> C[Gold Passages CSV]
-    C --> D[E5 Embeddings]
-    C --> E[MuRIL Embeddings]
-    C --> F[LaBSE Embeddings]
-    D --> G[ChromaDB E5 Collection]
-    E --> H[ChromaDB MuRIL Collection]
-    F --> I[ChromaDB LaBSE Collection]
+```text
+              RV University Student Handbook
+                           |
+                Curated Knowledge Passages
+                           |
+                  Gold Passages CSV
+                     (34 passages)
+                           |
+         +-----------------+-----------------+
+         |                 |                 |
+    E5 Embedding     MuRIL Embedding   LaBSE Embedding
+         |                 |                 |
+    ChromaDB E5      ChromaDB MuRIL    ChromaDB LaBSE
+    Collection       Collection        Collection
+    (34 passages)    (34 passages)     (34 passages)
 ```
 
-Each embedding model maintains its own collection containing the same underlying knowledge passages.
+Each embedding model maintains an independent ChromaDB collection containing the same 34 knowledge passages, enabling controlled comparative evaluation.
+
 
 ## 7. Embedding Models
 
