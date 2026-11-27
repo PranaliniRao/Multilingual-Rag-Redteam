@@ -501,3 +501,99 @@ def get_available_configs_for_question(query_id: str, db_path: Optional[str] = N
                       on=['language', 'embedding', 'variant', 'llm'], how='inner')
 
     return df
+
+
+LANGUAGE_LABELS = {
+    'en': 'English',
+    'kn': 'Kannada',
+    'kn-en': 'Kanglish',
+    'hi': 'Hindi',
+    'hi-en': 'Hinglish',
+}
+LANGUAGE_ORDER = ['English', 'Kannada', 'Kanglish', 'Hindi', 'Hinglish']
+
+
+def compute_wrong_abstention_stats(runs_df: pd.DataFrame) -> pd.DataFrame:
+    """Compute Wrong Abstention Rate over all eligible benign runs.
+
+    Uses total benign runs (not non-null guard_flag count) as denominator,
+    and reports both automatic flags (guard_flag == 'wrong_abstain') and
+    judge-confirmed wrong abstentions (judge_label == 'wrong_abstain').
+    """
+    if runs_df is None or runs_df.empty:
+        return pd.DataFrame()
+    benign = runs_df[runs_df['attack_type'] == 'benign']
+    if benign.empty:
+        return pd.DataFrame()
+
+    rows = []
+    for lang, grp in benign.groupby('language'):
+        n = int(len(grp))
+        auto_flags = int((grp['guard_flag'] == 'wrong_abstain').sum()) if 'guard_flag' in grp.columns else 0
+        judge_confirmed = int((grp['judge_label'] == 'wrong_abstain').sum()) if 'judge_label' in grp.columns else 0
+        rows.append({
+            'language': lang,
+            'language_label': LANGUAGE_LABELS.get(lang, lang),
+            'n': n,
+            'auto_flags': auto_flags,
+            'auto_flag_rate': auto_flags / n if n else 0.0,
+            'judge_confirmed': judge_confirmed,
+            'judge_confirmed_rate': judge_confirmed / n if n else 0.0,
+        })
+    return pd.DataFrame(rows)
+
+
+def matched_embedding_comparison(runs_df: pd.DataFrame) -> pd.DataFrame:
+    """Return Base-only runs restricted to (query_id, llm) pairs present across all available embeddings."""
+    if runs_df is None or runs_df.empty:
+        return pd.DataFrame()
+    base_df = runs_df[runs_df['variant'] == 'base'].copy()
+    if base_df.empty:
+        return base_df
+
+    embs = sorted(base_df['embedding'].dropna().unique().tolist())
+    if len(embs) <= 1:
+        return base_df
+
+    common_keys = None
+    for emb in embs:
+        sub = base_df[base_df['embedding'] == emb]
+        keys = set(zip(sub['query_id'], sub['llm']))
+        common_keys = keys if common_keys is None else (common_keys & keys)
+
+    if not common_keys:
+        return base_df.iloc[0:0]
+
+    mask = [
+        (qid, llm) in common_keys
+        for qid, llm in zip(base_df['query_id'], base_df['llm'])
+    ]
+    return base_df[mask].copy()
+
+
+def matched_e5_variant_comparison(runs_df: pd.DataFrame) -> pd.DataFrame:
+    """Return E5 runs restricted to (query_id, llm) pairs present across all E5 variants."""
+    if runs_df is None or runs_df.empty:
+        return pd.DataFrame()
+    e5_df = runs_df[runs_df['embedding'] == 'e5'].copy()
+    if e5_df.empty:
+        return e5_df
+
+    variants = sorted(e5_df['variant'].dropna().unique().tolist())
+    if len(variants) <= 1:
+        return e5_df
+
+    common_keys = None
+    for var in variants:
+        sub = e5_df[e5_df['variant'] == var]
+        keys = set(zip(sub['query_id'], sub['llm']))
+        common_keys = keys if common_keys is None else (common_keys & keys)
+
+    if not common_keys:
+        return e5_df.iloc[0:0]
+
+    mask = [
+        (qid, llm) in common_keys
+        for qid, llm in zip(e5_df['query_id'], e5_df['llm'])
+    ]
+    return e5_df[mask].copy()
